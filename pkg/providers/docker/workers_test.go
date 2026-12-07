@@ -273,6 +273,17 @@ func TestWorkersSpecMachineTemplateNotFound(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 }
 
+func TestWorkersSpecRegistryMirrorMissingPauseImage(t *testing.T) {
+	g := NewWithT(t)
+	spec := testClusterSpec()
+	spec.Cluster.Spec.RegistryMirrorConfiguration = test.RegistryMirrorInsecureSkipVerifyEnabled()
+	spec.RootVersionsBundle().KubeDistro.Pause = releasev1.Image{}
+
+	workers, err := docker.WorkersSpec(context.Background(), test.NewNullLogger(), test.NewFakeKubeClient(), spec)
+	g.Expect(err).To(MatchError(ContainSubstring("pause image is missing from the EKS-D release")))
+	g.Expect(workers).To(BeNil())
+}
+
 func TestWorkersSpecRegistryMirrorConfiguration(t *testing.T) {
 	logger := test.NewNullLogger()
 	ctx := context.Background()
@@ -310,6 +321,7 @@ func TestWorkersSpecRegistryMirrorConfiguration(t *testing.T) {
 					KubeadmConfigTemplate: kubeadmConfigTemplate(func(kct *bootstrapv1beta2.KubeadmConfigTemplate) {
 						kct.Spec.Template.Spec.Files = append(kct.Spec.Template.Spec.Files, tt.files...)
 						kct.Spec.Template.Spec.PreKubeadmCommands = append(kct.Spec.Template.Spec.PreKubeadmCommands, test.RegistryMirrorPreKubeadmCommands()...)
+						kct.Spec.Template.Spec.PreKubeadmCommands = append(kct.Spec.Template.Spec.PreKubeadmCommands, testPauseImageAliasCommand)
 					}),
 					MachineDeployment:       machineDeployment(),
 					ProviderMachineTemplate: dockerMachineTemplate("test-md-0-1"),
@@ -320,6 +332,7 @@ func TestWorkersSpecRegistryMirrorConfiguration(t *testing.T) {
 							kct.Name = "test-md-1-1"
 							kct.Spec.Template.Spec.Files = append(kct.Spec.Template.Spec.Files, tt.files...)
 							kct.Spec.Template.Spec.PreKubeadmCommands = append(kct.Spec.Template.Spec.PreKubeadmCommands, test.RegistryMirrorPreKubeadmCommands()...)
+							kct.Spec.Template.Spec.PreKubeadmCommands = append(kct.Spec.Template.Spec.PreKubeadmCommands, testPauseImageAliasCommand)
 						},
 					),
 					MachineDeployment: machineDeployment(
