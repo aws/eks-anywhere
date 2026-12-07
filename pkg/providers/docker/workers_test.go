@@ -273,6 +273,17 @@ func TestWorkersSpecMachineTemplateNotFound(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 }
 
+func TestWorkersSpecRegistryMirrorMissingPauseImage(t *testing.T) {
+	g := NewWithT(t)
+	spec := testClusterSpec()
+	spec.Cluster.Spec.RegistryMirrorConfiguration = test.RegistryMirrorInsecureSkipVerifyEnabled()
+	spec.RootVersionsBundle().KubeDistro.Pause = releasev1.Image{}
+
+	workers, err := docker.WorkersSpec(context.Background(), test.NewNullLogger(), test.NewFakeKubeClient(), spec)
+	g.Expect(err).To(MatchError(ContainSubstring("pause image is missing from the EKS-D release")))
+	g.Expect(workers).To(BeNil())
+}
+
 func TestWorkersSpecRegistryMirrorConfiguration(t *testing.T) {
 	logger := test.NewNullLogger()
 	ctx := context.Background()

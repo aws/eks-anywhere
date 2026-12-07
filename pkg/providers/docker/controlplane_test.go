@@ -208,6 +208,17 @@ func TestControPlaneSpecErrorFromClient(t *testing.T) {
 	g.Expect(err).To(MatchError(ContainSubstring("updating docker immutable object names")))
 }
 
+func TestControlPlaneSpecRegistryMirrorMissingPauseImage(t *testing.T) {
+	g := NewWithT(t)
+	spec := testClusterSpec()
+	spec.Cluster.Spec.RegistryMirrorConfiguration = test.RegistryMirrorInsecureSkipVerifyEnabled()
+	spec.RootVersionsBundle().KubeDistro.Pause = releasev1alpha1.Image{}
+
+	cp, err := docker.ControlPlaneSpec(context.Background(), test.NewNullLogger(), test.NewFakeKubeClient(), spec)
+	g.Expect(err).To(MatchError(ContainSubstring("pause image is missing from the EKS-D release")))
+	g.Expect(cp).To(BeNil())
+}
+
 func TestControlPlaneSpecRegistryMirrorConfiguration(t *testing.T) {
 	logger := test.NewNullLogger()
 	ctx := context.Background()
