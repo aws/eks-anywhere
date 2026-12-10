@@ -53,12 +53,6 @@ description: >
 
 Updated EKS Distro for Kubernetes 1.31 through 1.36 to address [CVE-2026-124275](https://github.com/kubernetes/kubernetes/issues/144789) in kube-apiserver and [CVE-2026-126533](https://github.com/kubernetes/kubernetes/issues/144790) in kube-controller-manager ([#5816](https://github.com/aws/eks-anywhere-build-tooling/pull/5816)).
 
-### How to upgrade
-
-If you run EKS Anywhere v0.26.x with Kubernetes 1.31 through 1.36, install the `v0.26.6` CLI and upgrade your clusters to apply the control plane fixes. Set `spec.eksaVersion` to `v0.26.6` in your cluster configuration. You can keep the same Kubernetes minor version.
-
-Follow the [EKS Anywhere cluster upgrade guide](https://anywhere.eks.amazonaws.com/docs/clustermgmt/cluster-upgrades/) for your provider. Upgrade the management cluster first, then each workload cluster. For a standalone cluster, run the upgrade on that cluster. Updating the CLI alone leaves the existing control plane on its previous version.
-
 ### Other fixes
 
 - Fixed a vSphere upgrade stall on Bottlerocket control plane nodes when the KMS provider runs as a DaemonSet. New nodes can now register so that the KMS provider can start ([#5813](https://github.com/aws/eks-anywhere-build-tooling/pull/5813)).
@@ -74,6 +68,16 @@ Follow the [EKS Anywhere cluster upgrade guide](https://anywhere.eks.amazonaws.c
 |      RHEL 9.x       |    ✔    |     ✔      |    ✔    |  —   |
 
 \* Bottlerocket `v1.68.1` applies to Kubernetes versions 1.31 through 1.36. Kubernetes version 1.30 remains on Bottlerocket `v1.62.0`.
+
+### Changed
+
+- EKS Distro
+  - [`v1-36-eks-12`](https://distro.eks.amazonaws.com/releases/1-36/12/)
+  - [`v1-35-eks-18`](https://distro.eks.amazonaws.com/releases/1-35/18/)
+  - [`v1-34-eks-27`](https://distro.eks.amazonaws.com/releases/1-34/27/)
+  - [`v1-33-eks-36`](https://distro.eks.amazonaws.com/releases/1-33/36/)
+  - [`v1-32-eks-46`](https://distro.eks.amazonaws.com/releases/1-32/46/)
+  - [`v1-31-eks-53`](https://distro.eks.amazonaws.com/releases/1-31/53/)
 
 ## [v0.26.5](https://github.com/aws/eks-anywhere/releases/tag/v0.26.5)
 
