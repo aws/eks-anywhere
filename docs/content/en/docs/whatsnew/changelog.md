@@ -108,6 +108,34 @@ For complete version support details, see the [Kubernetes version support table]
 
 - Avoid importing the CLI tools image twice during air-gapped image import ([#11025](https://github.com/aws/eks-anywhere/pull/11025)).
 
+## [v0.26.6](https://github.com/aws/eks-anywhere/releases/tag/v0.26.6)
+
+### Security fixes
+
+Updated EKS Distro for Kubernetes 1.31 through 1.36 to address [CVE-2026-124275](https://github.com/kubernetes/kubernetes/issues/144789) in kube-apiserver and [CVE-2026-126533](https://github.com/kubernetes/kubernetes/issues/144790) in kube-controller-manager ([#5816](https://github.com/aws/eks-anywhere-build-tooling/pull/5816)).
+
+### How to upgrade
+
+If you run EKS Anywhere v0.26.x with Kubernetes 1.31 through 1.36, install the `v0.26.6` CLI and upgrade your clusters to apply the control plane fixes. Set `spec.eksaVersion` to `v0.26.6` in your cluster configuration. You can keep the same Kubernetes minor version.
+
+Follow the [EKS Anywhere cluster upgrade guide](https://anywhere.eks.amazonaws.com/docs/clustermgmt/cluster-upgrades/) for your provider. Upgrade the management cluster first, then each workload cluster. For a standalone cluster, run the upgrade on that cluster. Updating the CLI alone leaves the existing control plane on its previous version.
+
+### Other fixes
+
+- Fixed a vSphere upgrade stall on Bottlerocket control plane nodes when the KMS provider runs as a DaemonSet. New nodes can now register so that the KMS provider can start ([#5813](https://github.com/aws/eks-anywhere-build-tooling/pull/5813)).
+- Fixed air-gapped Docker cluster creation when kubeadm requests a different tag for the pause image than the one in the registry mirror ([#11087](https://github.com/aws/eks-anywhere/pull/11087)).
+
+### Supported OS version details
+|                     | vSphere | Bare Metal | Nutanix | Snow |
+|:-------------------:|:-------:|:----------:|:-------:|:----:|
+|    Ubuntu 22.04     |    ✔    |     ✔      |    ✔    |  ✔   |
+|    Ubuntu 24.04     |    ✔    |     ✔      |    ✔    |  —   |
+| Bottlerocket 1.68.1 |    ✔    |     —      |    —    |  —   |
+|      RHEL 8.x       |    ✔    |     ✔      |    ✔    |  —   |
+|      RHEL 9.x       |    ✔    |     ✔      |    ✔    |  —   |
+
+\* Bottlerocket `v1.68.1` applies to Kubernetes versions 1.31 through 1.36. Kubernetes version 1.30 remains on Bottlerocket `v1.62.0`.
+
 ## [v0.26.5](https://github.com/aws/eks-anywhere/releases/tag/v0.26.5)
 
 ### Supported OS version details
