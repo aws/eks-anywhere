@@ -108,6 +108,38 @@ For complete version support details, see the [Kubernetes version support table]
 
 - Avoid importing the CLI tools image twice during air-gapped image import ([#11025](https://github.com/aws/eks-anywhere/pull/11025)).
 
+## [v0.26.6](https://github.com/aws/eks-anywhere/releases/tag/v0.26.6)
+
+### Security fixes
+
+Updated EKS Distro for Kubernetes 1.31 through 1.36 to address [CVE-2026-124275](https://github.com/kubernetes/kubernetes/issues/144789) in kube-apiserver and [CVE-2026-126533](https://github.com/kubernetes/kubernetes/issues/144790) in kube-controller-manager ([#5816](https://github.com/aws/eks-anywhere-build-tooling/pull/5816)).
+
+### Other fixes
+
+- Fixed a vSphere upgrade stall on Bottlerocket control plane nodes when the KMS provider runs as a DaemonSet. New nodes can now register so that the KMS provider can start ([#5813](https://github.com/aws/eks-anywhere-build-tooling/pull/5813)).
+- Fixed air-gapped Docker cluster creation when kubeadm requests a different tag for the pause image than the one in the registry mirror ([#11087](https://github.com/aws/eks-anywhere/pull/11087)).
+
+### Supported OS version details
+|                     | vSphere | Bare Metal | Nutanix | Snow |
+|:-------------------:|:-------:|:----------:|:-------:|:----:|
+|    Ubuntu 22.04     |    ✔    |     ✔      |    ✔    |  ✔   |
+|    Ubuntu 24.04     |    ✔    |     ✔      |    ✔    |  —   |
+| Bottlerocket 1.68.1 |    ✔    |     —      |    —    |  —   |
+|      RHEL 8.x       |    ✔    |     ✔      |    ✔    |  —   |
+|      RHEL 9.x       |    ✔    |     ✔      |    ✔    |  —   |
+
+\* Bottlerocket `v1.68.1` applies to Kubernetes versions 1.31 through 1.36. Kubernetes version 1.30 remains on Bottlerocket `v1.62.0`.
+
+### Changed
+
+- EKS Distro
+  - [`v1-36-eks-12`](https://distro.eks.amazonaws.com/releases/1-36/12/)
+  - [`v1-35-eks-18`](https://distro.eks.amazonaws.com/releases/1-35/18/)
+  - [`v1-34-eks-27`](https://distro.eks.amazonaws.com/releases/1-34/27/)
+  - [`v1-33-eks-36`](https://distro.eks.amazonaws.com/releases/1-33/36/)
+  - [`v1-32-eks-46`](https://distro.eks.amazonaws.com/releases/1-32/46/)
+  - [`v1-31-eks-53`](https://distro.eks.amazonaws.com/releases/1-31/53/)
+
 ## [v0.26.5](https://github.com/aws/eks-anywhere/releases/tag/v0.26.5)
 
 ### Supported OS version details
