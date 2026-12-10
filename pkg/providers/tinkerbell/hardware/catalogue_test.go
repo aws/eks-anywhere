@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/onsi/gomega"
+	tinkv1alpha1 "github.com/tinkerbell/tink/api/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/aws/eks-anywhere/pkg/providers/tinkerbell/hardware"
 )
@@ -79,4 +81,33 @@ func TestParseYAMLCatalogueWithoutData(t *testing.T) {
 	g.Expect(catalogue.TotalHardware()).To(gomega.Equal(0))
 	g.Expect(catalogue.TotalBMCs()).To(gomega.Equal(0))
 	g.Expect(catalogue.TotalSecrets()).To(gomega.Equal(0))
+}
+
+func TestMarshalCatalogueWithHardwareFilter(t *testing.T) {
+	g := gomega.NewWithT(t)
+	catalogue := hardware.NewCatalogue()
+	g.Expect(hardware.ParseYAMLCatalogue(catalogue, bufio.NewReader(bytes.NewBufferString(hardwareManifestsYAML)))).To(gomega.Succeed())
+
+	other := &tinkv1alpha1.Hardware{
+		TypeMeta:   metav1.TypeMeta{Kind: "Hardware", APIVersion: "tinkerbell.org/v1alpha1"},
+		ObjectMeta: metav1.ObjectMeta{Name: "other-cluster-hw", Namespace: "eksa-system", ResourceVersion: "12345"},
+	}
+	g.Expect(catalogue.InsertHardware(other)).To(gomega.Succeed())
+
+	all, err := hardware.MarshalCatalogue(catalogue)
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(string(all)).To(gomega.ContainSubstring("other-cluster-hw"))
+
+	filtered, err := hardware.MarshalCatalogueWithHardwareFilter(catalogue, func(hw *tinkv1alpha1.Hardware) bool {
+		return hw != other
+	})
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(string(filtered)).NotTo(gomega.ContainSubstring("other-cluster-hw"))
+	g.Expect(string(filtered)).To(gomega.ContainSubstring("name: worker1"))
+	g.Expect(string(filtered)).To(gomega.ContainSubstring("name: bmc-worker1"))
+	g.Expect(string(filtered)).To(gomega.ContainSubstring("name: bmc-worker1-auth"))
+
+	none, err := hardware.MarshalCatalogueWithHardwareFilter(hardware.NewCatalogue(), nil)
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(none).To(gomega.BeEmpty())
 }

@@ -141,8 +141,17 @@ func catalogueSerializedSecret(catalogue *Catalogue, manifest []byte) error {
 
 // MarshalCatalogue marshals c into YAML that can be submitted to a Kubernetes cluster.
 func MarshalCatalogue(c *Catalogue) ([]byte, error) {
+	return MarshalCatalogueWithHardwareFilter(c, nil)
+}
+
+// MarshalCatalogueWithHardwareFilter marshals c like MarshalCatalogue, including only the Hardware
+// for which include returns true (all Hardware if include is nil).
+func MarshalCatalogueWithHardwareFilter(c *Catalogue, include func(*tinkv1alpha1.Hardware) bool) ([]byte, error) {
 	var marshallables []eksav1alpha1.Marshallable
 	for _, hw := range c.AllHardware() {
+		if include != nil && !include(hw) {
+			continue
+		}
 		marshallables = append(marshallables, hw)
 	}
 	for _, bmc := range c.AllBMCs() {
