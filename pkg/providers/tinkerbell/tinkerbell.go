@@ -59,7 +59,10 @@ type Provider struct {
 
 	hardwareCSVFile string
 	catalogue       *hardware.Catalogue
-	tinkerbellIP    string
+	// managementClusterHardware is Hardware read from the management cluster for validation only.
+	// It is not applied back because its resourceVersion may be stale.
+	managementClusterHardware map[*tinkv1alpha1.Hardware]struct{}
+	tinkerbellIP              string
 	// BMCOptions are Rufio BMC options that are used when creating Rufio machine CRDs.
 	BMCOptions *hardware.BMCOptions
 
@@ -356,4 +359,40 @@ func validateRefrencedMachineConfigsAvailability(machineConfigs map[string]*v1al
 	}
 
 	return nil
+}
+
+// insertManagementClusterHardware adds hw to the catalogue without applying it back to the cluster.
+func (p *Provider) insertManagementClusterHardware(hw []tinkv1alpha1.Hardware) error {
+	if p.managementClusterHardware == nil {
+		p.managementClusterHardware = make(map[*tinkv1alpha1.Hardware]struct{}, len(hw))
+	}
+	for i := range hw {
+		if err := p.catalogue.InsertHardware(&hw[i]); err != nil {
+			return err
+		}
+		p.managementClusterHardware[&hw[i]] = struct{}{}
+	}
+	return nil
+}
+
+// insertUnprovisionedHardwareForUpgrade adds hw to the catalogue. For a workload cluster, hw is
+// not applied back.
+func (p *Provider) insertUnprovisionedHardwareForUpgrade(hw []tinkv1alpha1.Hardware) error {
+	if p.clusterConfig.IsManaged() {
+		return p.insertManagementClusterHardware(hw)
+	}
+	for i := range hw {
+		if err := p.catalogue.InsertHardware(&hw[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// marshalHardwareToApply marshals the catalogue without the management cluster Hardware.
+func (p *Provider) marshalHardwareToApply() ([]byte, error) {
+	return hardware.MarshalCatalogueWithHardwareFilter(p.catalogue, func(hw *tinkv1alpha1.Hardware) bool {
+		_, fromCluster := p.managementClusterHardware[hw]
+		return !fromCluster
+	})
 }
