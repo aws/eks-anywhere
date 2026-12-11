@@ -47,6 +47,44 @@ description: >
 * When upgrading to a new minor version, a new OS image must be created using the new image-builder CLI pertaining to that release.
 {{% /alert %}}
 
+## [v0.27.1](https://github.com/aws/eks-anywhere/releases/tag/v0.27.1)
+
+### Security fixes
+
+Updated EKS Distro for Kubernetes 1.31 through 1.37 to address [CVE-2026-124275](https://github.com/kubernetes/kubernetes/issues/144789) in kube-apiserver and [CVE-2026-126533](https://github.com/kubernetes/kubernetes/issues/144790) in kube-controller-manager ([#5817](https://github.com/aws/eks-anywhere-build-tooling/pull/5817)).
+
+### Other fixes
+
+- Fixed a vSphere upgrade stall on Bottlerocket control plane nodes when the KMS provider runs as a DaemonSet. New nodes can now register so that the KMS provider can start ([#5814](https://github.com/aws/eks-anywhere-build-tooling/pull/5814)).
+
+### Added
+
+- Added DHCPv6 network boot for Ubuntu and RHEL nodes using the bare metal provider's beta IPv6 configuration ([#11077](https://github.com/aws/eks-anywhere/pull/11077)).
+
+### Supported OS version details
+
+|                     | vSphere | Bare Metal | Nutanix | Snow |
+|:-------------------:|:-------:|:----------:|:-------:|:----:|
+|    Ubuntu 22.04     |    ✔    |     ✔      |    ✔    |  ✔   |
+|    Ubuntu 24.04     |    ✔    |     ✔      |    ✔    |  —   |
+| Bottlerocket 1.68.1 |    ✔    |     —      |    —    |  —   |
+|      RHEL 8.x       |    ✔    |     ✔      |    ✔    |  —   |
+|      RHEL 9.x       |    ✔    |     ✔      |    ✔    |  —   |
+
+\* Bottlerocket `v1.68.1` applies to Kubernetes versions 1.31 through 1.37.
+\* RHEL 8's default kernel is not supported by kubeadm for Kubernetes versions 1.32 and above. Use RHEL 9 for these Kubernetes versions.
+
+### Changed
+
+- EKS Distro
+  - [`v1-37-eks-6`](https://distro.eks.amazonaws.com/releases/1-37/6/)
+  - [`v1-36-eks-12`](https://distro.eks.amazonaws.com/releases/1-36/12/)
+  - [`v1-35-eks-18`](https://distro.eks.amazonaws.com/releases/1-35/18/)
+  - [`v1-34-eks-27`](https://distro.eks.amazonaws.com/releases/1-34/27/)
+  - [`v1-33-eks-36`](https://distro.eks.amazonaws.com/releases/1-33/36/)
+  - [`v1-32-eks-46`](https://distro.eks.amazonaws.com/releases/1-32/46/)
+  - [`v1-31-eks-53`](https://distro.eks.amazonaws.com/releases/1-31/53/)
+
 ## [v0.27.0](https://github.com/aws/eks-anywhere/releases/tag/v0.27.0)
 
 ### Must read before upgrade
