@@ -15,7 +15,7 @@ EKS Anywhere supports configuring [AWS IAM Authenticator](https://github.com/kub
 
 When you enable IAM Authenticator on a cluster, EKS Anywhere 
 * Installs `aws-iam-authenticator` server as a DaemonSet on the workload cluster.
-* Configures the Kubernetes API Server to communicate with iam authenticator using a [token authentication webhook](https://kubernetes.io/docs/admin/authentication/#webhook-token-authentication).
+* Configures the Kubernetes API Server to communicate with iam authenticator using a [token authentication webhook](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#webhook-token-authentication).
 * Creates the necessary ConfigMaps based on user options.
 
 
