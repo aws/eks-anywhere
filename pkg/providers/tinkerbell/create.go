@@ -71,13 +71,15 @@ func (p *Provider) PostBootstrapSetup(ctx context.Context, clusterConfig *v1alph
 
 // ApplyHardwareToCluster adds all the hardwares to the cluster.
 func (p *Provider) applyHardware(ctx context.Context, cluster *types.Cluster) error {
-	hardwareSpec, err := hardware.MarshalCatalogue(p.catalogue)
+	hardwareSpec, err := p.marshalHardwareToApply()
 	if err != nil {
 		return fmt.Errorf("failed marshalling resources for hardware spec: %v", err)
 	}
-	err = p.providerKubectlClient.ApplyKubeSpecFromBytesForce(ctx, cluster, hardwareSpec)
-	if err != nil {
-		return fmt.Errorf("applying hardware yaml: %v", err)
+	if len(hardwareSpec) > 0 {
+		err = p.providerKubectlClient.ApplyKubeSpecFromBytesForce(ctx, cluster, hardwareSpec)
+		if err != nil {
+			return fmt.Errorf("applying hardware yaml: %v", err)
+		}
 	}
 	if len(p.catalogue.AllBMCs()) > 0 {
 		bmcTimeoutStr := p.bmcTimeout.String()
@@ -238,10 +240,8 @@ func (p *Provider) getHardwareFromManagementCluster(ctx context.Context, cluster
 	if err != nil {
 		return fmt.Errorf("retrieving unprovisioned hardware: %v", err)
 	}
-	for i := range hardware {
-		if err := p.catalogue.InsertHardware(&hardware[i]); err != nil {
-			return err
-		}
+	if err := p.insertManagementClusterHardware(hardware); err != nil {
+		return err
 	}
 
 	// Retrieve all provisioned hardware from the management cluster and populate diskExtractors's
