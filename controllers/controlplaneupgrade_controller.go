@@ -21,7 +21,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -324,11 +323,15 @@ func (r *ControlPlaneUpgradeReconciler) updateKubeadmConfig(ctx context.Context,
 		return fmt.Errorf("initializing patch helper for KubeadmConfig %s: %v", kc.Name, err)
 	}
 	kcSpec := kcpSpec.KubeadmConfigSpec.DeepCopy()
-	if reflect.ValueOf(kc.Spec.InitConfiguration).IsZero() {
+	// Match KCP's bootstrap role for this machine. Older join configs can lack
+	// controlPlane, and API conversion can populate timeouts in either section.
+	join := kc.Spec.JoinConfiguration
+	if join.ControlPlane != nil || len(join.NodeRegistration.KubeletExtraArgs) > 0 {
 		kcSpec.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
-	}
-
-	if reflect.ValueOf(kc.Spec.JoinConfiguration).IsZero() {
+		if kcSpec.JoinConfiguration.ControlPlane == nil {
+			kcSpec.JoinConfiguration.ControlPlane = &bootstrapv1beta2.JoinControlPlane{}
+		}
+	} else {
 		kcSpec.JoinConfiguration = bootstrapv1beta2.JoinConfiguration{}
 	}
 
