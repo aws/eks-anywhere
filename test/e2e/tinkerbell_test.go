@@ -6,6 +6,7 @@ package e2e
 
 import (
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,8 @@ import (
 	anywherev1 "github.com/aws/eks-anywhere/pkg/api/v1alpha1"
 	"github.com/aws/eks-anywhere/pkg/cluster"
 	"github.com/aws/eks-anywhere/pkg/constants"
+	"github.com/aws/eks-anywhere/pkg/files"
+	"github.com/aws/eks-anywhere/pkg/manifests/bundles"
 	"github.com/aws/eks-anywhere/pkg/networkutils"
 	"github.com/aws/eks-anywhere/pkg/providers"
 	"github.com/aws/eks-anywhere/test/framework"
@@ -90,6 +93,7 @@ func TestTinkerbellKubernetes134UbuntuTo135InPlaceUpgrade_3CP_1Worker(t *testing
 	c, err := test.BuildWorkloadClusterClient()
 	g := gomega.NewWithT(t)
 	g.Expect(err).To(gomega.Succeed())
+	verifyTinkerbellControllerImage(t, c, v1alpha1.Kube134)
 	before := tinkerbellMachineRoles(t, c, test.ClusterName)
 	g.Expect(slices.Collect(maps.Values(before))).To(gomega.ConsistOf("init", "join", "join", "worker"))
 
@@ -98,6 +102,7 @@ func TestTinkerbellKubernetes134UbuntuTo135InPlaceUpgrade_3CP_1Worker(t *testing
 		provider.WithProviderUpgrade(framework.Ubuntu2204Kubernetes135Image()),
 	})
 	test.ValidateClusterState()
+	verifyTinkerbellControllerImage(t, c, v1alpha1.Kube135)
 	// The control plane and worker must stay up to date, with no new upgrade objects.
 	vc := clusterf.StateValidationConfig{ClusterClient: c, ManagementClusterClient: c, ClusterSpec: &cluster.Spec{Config: test.ClusterConfig}}
 	g.Consistently(func() error {
@@ -107,6 +112,52 @@ func TestTinkerbellKubernetes134UbuntuTo135InPlaceUpgrade_3CP_1Worker(t *testing
 	test.StopIfFailed()
 	test.DeleteCluster()
 	test.ValidateHardwareDecommissioned()
+}
+
+// A digest-pinned bundle lets a targeted run verify which controller ran the upgrade.
+func verifyTinkerbellControllerImage(t *testing.T, c client.Reader, version v1alpha1.KubernetesVersion) {
+	t.Helper()
+	if os.Getenv(framework.BundlesOverrideVar) != "true" {
+		return
+	}
+	g := gomega.NewWithT(t)
+	bundle, err := bundles.Read(files.NewReader(), "bin/local-bundle-release.yaml")
+	g.Expect(err).To(gomega.Succeed())
+	vb, err := cluster.GetVersionsBundle(version, bundle)
+	g.Expect(err).To(gomega.Succeed())
+	image := vb.Eksa.ClusterController
+	digest := image.Digest()
+	if digest == "" {
+		return
+	}
+	g.Expect(digest).To(gomega.Equal(image.ImageDigest))
+
+	var pods corev1.PodList
+	g.Expect(c.List(t.Context(), &pods, client.InNamespace(constants.EksaSystemNamespace),
+		client.MatchingLabels{"control-plane": constants.EksaControllerManagerDeployment})).To(gomega.Succeed())
+	ready := 0
+	for _, pod := range pods.Items {
+		if !pod.DeletionTimestamp.IsZero() {
+			continue
+		}
+		for _, status := range pod.Status.ContainerStatuses {
+			if status.Name != "manager" || !status.Ready {
+				continue
+			}
+			g.Expect(pod.Spec.Containers).To(gomega.ContainElement(gomega.And(
+				gomega.HaveField("Name", "manager"), gomega.HaveField("Image", gomega.HaveSuffix("@"+digest)),
+			)))
+			if _, repoDigest, ok := strings.Cut(status.ImageID, "@"); ok {
+				g.Expect(repoDigest).To(gomega.Equal(digest), "controller image ID on pod %s", pod.Name)
+			} else {
+				// Some runtimes identify containers by image configuration digest.
+				g.Expect(status.ImageID).To(gomega.MatchRegexp(`^(?:[a-z]+://)?sha256:[0-9a-f]{64}$`))
+			}
+			t.Logf("Kubernetes %s, ready controller pod %s pinned to %s, runtime image ID %s", version, pod.Name, digest, status.ImageID)
+			ready++
+		}
+	}
+	g.Expect(ready).To(gomega.BeNumerically(">", 0), "ready EKS-A controller pods")
 }
 
 // Reading the persisted bootstrap config also catches a dropped join marker when
