@@ -1,3 +1,4 @@
+TestTinkerbellKubernetes134UbuntuTo135InPlaceUpgrade_3CP_1Worker: 4
 TestTinkerbellKubernetes134UbuntuTo135UpgradeCPOnly: 3
 TestTinkerbellKubernetes134To135Ubuntu2204Upgrade: 4
 TestTinkerbellKubernetes134To135Ubuntu2404Upgrade: 4
