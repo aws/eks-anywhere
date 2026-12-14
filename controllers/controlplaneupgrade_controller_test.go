@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -394,59 +393,69 @@ func TestCPUpgradeReconcileUpdateCapiMachineVersion(t *testing.T) {
 	g.Expect(machine.Spec.Version).To(BeEquivalentTo(k8s128))
 }
 
-func TestCPUpgradeReconcileUpdateKubeadmConfigSuccess(t *testing.T) {
-	g := NewWithT(t)
-	ctx := context.Background()
-	ctrl := gomock.NewController(t)
-	clientRegistry := mocks.NewMockRemoteClientRegistry(ctrl)
+func TestCPUpgradeReconcileUpdateKubeadmConfigRole(t *testing.T) {
+	oldInit := bootstrapv1beta2.InitConfiguration{NodeRegistration: bootstrapv1beta2.NodeRegistrationOptions{Name: "old-node"}}
+	markedJoin := bootstrapv1beta2.JoinConfiguration{ControlPlane: &bootstrapv1beta2.JoinControlPlane{}}
+	legacyJoin := bootstrapv1beta2.JoinConfiguration{NodeRegistration: bootstrapv1beta2.NodeRegistrationOptions{
+		KubeletExtraArgs: []bootstrapv1beta2.Arg{{Name: "provider-id", Value: ptr.To("old-id")}},
+	}}
+	convertedJoin := bootstrapv1beta2.JoinConfiguration{Timeouts: bootstrapv1beta2.Timeouts{ControlPlaneComponentHealthCheckSeconds: ptr.To(int32(240))}}
+	endpoint := &bootstrapv1beta2.JoinControlPlane{LocalAPIEndpoint: bootstrapv1beta2.APIEndpoint{BindPort: 7443}}
 
-	testObjs := getObjectsForCPUpgradeTest()
-	kubeVipCm := generateKubeVipConfigMap()
-	for i := range testObjs.nodeUpgrades {
-		testObjs.nodeUpgrades[i].Name = fmt.Sprintf("%s-node-upgrader", testObjs.machines[i].Name)
-		testObjs.nodeUpgrades[i].Status = anywherev1.NodeUpgradeStatus{
-			Completed: true,
-		}
-	}
-	objs := []runtime.Object{
-		testObjs.cluster, testObjs.cpUpgrade, testObjs.machines[0], testObjs.machines[1], testObjs.nodes[0], testObjs.nodes[1],
-		testObjs.nodeUpgrades[0], testObjs.nodeUpgrades[1], testObjs.kubeadmConfigs[0], testObjs.kubeadmConfigs[1], testObjs.infraMachines[0], testObjs.infraMachines[1], kubeVipCm,
-	}
-	testObjs.nodeUpgrades[0].Status.Completed = true
-	client := fake.NewClientBuilder().WithRuntimeObjects(objs...).WithObjects(tinkerbellMachineCRD()).
-		WithStatusSubresource(testObjs.cpUpgrade).
-		Build()
-	kcp := testObjs.cpUpgrade.Spec.ControlPlane
-	clientRegistry.EXPECT().GetClient(ctx, types.NamespacedName{Name: kcp.Name, Namespace: kcp.Namespace}).Return(client, nil)
+	for _, tc := range []struct {
+		name     string
+		oldInit  bootstrapv1beta2.InitConfiguration
+		oldJoin  bootstrapv1beta2.JoinConfiguration
+		targetCP *bootstrapv1beta2.JoinControlPlane
+		wantJoin bool
+	}{
+		{name: "init with conversion timeout in join", oldInit: oldInit, oldJoin: convertedJoin},
+		{name: "both sections empty"},
+		{name: "join with only a marker", oldJoin: markedJoin, wantJoin: true},
+		{name: "legacy join with leftover init fields", oldInit: oldInit, oldJoin: legacyJoin, wantJoin: true},
+		{name: "join with configured target endpoint", oldJoin: markedJoin, targetCP: endpoint, wantJoin: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewWithT(t)
+			ctx := context.Background()
+			objs := getObjectsForCPUpgradeTest()
+			cp := objs.cpUpgrade
+			cp.Spec.MachinesRequireUpgrade = cp.Spec.MachinesRequireUpgrade[:1]
+			kc, machine, nodeUpgrade := objs.kubeadmConfigs[0], objs.machines[0], objs.nodeUpgrades[0]
+			kc.Spec.InitConfiguration, kc.Spec.JoinConfiguration = tc.oldInit, tc.oldJoin
+			nodeUpgrade.Name = machine.Name + "-node-upgrader"
+			nodeUpgrade.Status.Completed = true
+			target := generateKcpSpec()
+			target.KubeadmConfigSpec.InitConfiguration.NodeRegistration.Name = "target-init"
+			target.KubeadmConfigSpec.JoinConfiguration.NodeRegistration.Name = "target-join"
+			target.KubeadmConfigSpec.JoinConfiguration.ControlPlane = tc.targetCP
+			data, err := json.Marshal(target)
+			g.Expect(err).NotTo(HaveOccurred())
+			cp.Spec.ControlPlaneSpecData = base64.StdEncoding.EncodeToString(data)
+			c := fake.NewClientBuilder().WithObjects(objs.cluster, cp, machine, objs.nodes[0], nodeUpgrade, kc,
+				objs.infraMachines[0], tinkerbellMachineCRD(), generateKubeVipConfigMap()).WithStatusSubresource(cp).Build()
+			registry := mocks.NewMockRemoteClientRegistry(gomock.NewController(t))
+			kcp := cp.Spec.ControlPlane
+			registry.EXPECT().GetClient(ctx, types.NamespacedName{Name: kcp.Name, Namespace: kcp.Namespace}).Return(c, nil).Times(2)
+			r := controllers.NewControlPlaneUpgradeReconciler(c, registry)
 
-	r := controllers.NewControlPlaneUpgradeReconciler(client, clientRegistry)
-
-	req := cpUpgradeRequest(testObjs.cpUpgrade)
-	_, err := r.Reconcile(ctx, req)
-	g.Expect(err).ToNot(HaveOccurred())
-
-	kcpDecoded, err := base64.StdEncoding.DecodeString(testObjs.cpUpgrade.Spec.ControlPlaneSpecData)
-	g.Expect(err).ToNot(HaveOccurred())
-
-	kcpSpec := &controlplanev1beta2.KubeadmControlPlaneSpec{}
-	err = json.Unmarshal(kcpDecoded, kcpSpec)
-	g.Expect(err).ToNot(HaveOccurred())
-
-	for i := range testObjs.kubeadmConfigs {
-		kc := testObjs.kubeadmConfigs[i]
-		kcNew := &bootstrapv1beta2.KubeadmConfig{}
-		err = client.Get(ctx, types.NamespacedName{Name: kc.Name, Namespace: kc.Namespace}, kcNew)
-		g.Expect(err).ToNot(HaveOccurred())
-
-		kcsCopy := kcpSpec.KubeadmConfigSpec.DeepCopy()
-		if reflect.ValueOf(kcNew.Spec.InitConfiguration).IsZero() {
-			kcsCopy.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
-		}
-		if reflect.ValueOf(kcNew.Spec.JoinConfiguration).IsZero() {
-			kcsCopy.JoinConfiguration = bootstrapv1beta2.JoinConfiguration{}
-		}
-
-		g.Expect(kcNew.Spec).To(BeEquivalentTo(*kcsCopy))
+			want := target.KubeadmConfigSpec.DeepCopy()
+			if tc.wantJoin {
+				want.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
+				if tc.targetCP == nil {
+					want.JoinConfiguration.ControlPlane = &bootstrapv1beta2.JoinControlPlane{}
+				}
+			} else {
+				want.JoinConfiguration = bootstrapv1beta2.JoinConfiguration{}
+			}
+			for range 2 {
+				_, err := r.Reconcile(ctx, cpUpgradeRequest(cp))
+				g.Expect(err).NotTo(HaveOccurred())
+				got := &bootstrapv1beta2.KubeadmConfig{}
+				g.Expect(c.Get(ctx, types.NamespacedName{Name: kc.Name, Namespace: kc.Namespace}, got)).To(Succeed())
+				g.Expect(got.Spec).To(Equal(*want))
+			}
+		})
 	}
 }
 
