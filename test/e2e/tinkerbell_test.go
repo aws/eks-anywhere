@@ -5,18 +5,29 @@
 package e2e
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
+	bootstrapv1 "sigs.k8s.io/cluster-api/api/bootstrap/kubeadm/v1beta2"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/aws/eks-anywhere/internal/pkg/api"
 	"github.com/aws/eks-anywhere/pkg/api/v1alpha1"
 	anywherev1 "github.com/aws/eks-anywhere/pkg/api/v1alpha1"
+	"github.com/aws/eks-anywhere/pkg/cluster"
 	"github.com/aws/eks-anywhere/pkg/constants"
 	"github.com/aws/eks-anywhere/pkg/networkutils"
 	"github.com/aws/eks-anywhere/pkg/providers"
 	"github.com/aws/eks-anywhere/test/framework"
+	clusterf "github.com/aws/eks-anywhere/test/framework/cluster"
+	"github.com/aws/eks-anywhere/test/framework/cluster/validations"
 )
 
 // AWS IAM Auth
@@ -59,6 +70,77 @@ func TestTinkerbellKubernetes130UbuntuTo131UpgradeCPOnly(t *testing.T) {
 		framework.WithClusterUpgrade(api.WithKubernetesVersion(v1alpha1.Kube131)),
 		provider.WithProviderUpgrade(framework.Ubuntu131ImageForCP()),
 	)
+}
+
+func TestTinkerbellKubernetes134UbuntuTo135InPlaceUpgrade_3CP_1Worker(t *testing.T) {
+	provider := framework.NewTinkerbell(t)
+	test := framework.NewClusterE2ETest(
+		t, provider,
+		framework.WithClusterFiller(api.WithControlPlaneCount(3), api.WithWorkerNodeCount(1), api.WithInPlaceUpgradeStrategy()),
+		framework.WithControlPlaneHardware(3),
+		framework.WithWorkerHardware(1),
+	).WithClusterConfig(
+		provider.WithKubeVersionAndOS(v1alpha1.Kube134, framework.Ubuntu2204, nil),
+		api.ClusterToConfigFiller(api.WithLicenseToken(framework.GetLicenseToken())),
+	)
+	test.GenerateHardwareConfig()
+	test.GenerateSupportBundleOnCleanupIfTestFailed()
+	test.CreateCluster(framework.WithControlPlaneWaitTimeout("20m"))
+
+	c, err := test.BuildWorkloadClusterClient()
+	g := gomega.NewWithT(t)
+	g.Expect(err).To(gomega.Succeed())
+	before := tinkerbellMachineRoles(t, c, test.ClusterName)
+	g.Expect(slices.Collect(maps.Values(before))).To(gomega.ConsistOf("init", "join", "join", "worker"))
+
+	test.UpgradeClusterWithNewConfig([]framework.ClusterE2ETestOpt{
+		framework.WithClusterUpgrade(api.WithKubernetesVersion(v1alpha1.Kube135), api.WithInPlaceUpgradeStrategy()),
+		provider.WithProviderUpgrade(framework.Ubuntu2204Kubernetes135Image()),
+	})
+	test.ValidateClusterState()
+	// The control plane and worker must stay up to date, with no new upgrade objects.
+	vc := clusterf.StateValidationConfig{ClusterClient: c, ManagementClusterClient: c, ClusterSpec: &cluster.Spec{Config: test.ClusterConfig}}
+	g.Consistently(func() error {
+		return validations.ValidateClusterReady(t.Context(), vc)
+	}, 90*time.Second, 10*time.Second).Should(gomega.Succeed())
+	g.Expect(tinkerbellMachineRoles(t, c, test.ClusterName)).To(gomega.Equal(before))
+	test.StopIfFailed()
+	test.DeleteCluster()
+	test.ValidateHardwareDecommissioned()
+}
+
+// Reading the persisted bootstrap config also catches a dropped join marker when
+// CAPI can still report an up-to-date Machine based on its kubelet arguments.
+func tinkerbellMachineRoles(t *testing.T, c client.Reader, clusterName string) map[types.UID]string {
+	t.Helper()
+	var machines clusterv1.MachineList
+	if err := c.List(t.Context(), &machines, client.InNamespace(constants.EksaSystemNamespace), client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
+		t.Fatal(err)
+	}
+	roles := make(map[types.UID]string, len(machines.Items))
+	for _, m := range machines.Items {
+		if _, controlPlane := m.Labels[clusterv1.MachineControlPlaneLabel]; !controlPlane {
+			roles[m.UID] = "worker"
+			continue
+		}
+		var config bootstrapv1.KubeadmConfig
+		key := client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.Bootstrap.ConfigRef.Name}
+		if err := c.Get(t.Context(), key, &config); err != nil {
+			t.Fatal(err)
+		}
+		hasInitArgs := len(config.Spec.InitConfiguration.NodeRegistration.KubeletExtraArgs) > 0
+		hasJoinArgs := len(config.Spec.JoinConfiguration.NodeRegistration.KubeletExtraArgs) > 0
+		hasJoinMarker := config.Spec.JoinConfiguration.ControlPlane != nil
+		switch {
+		case hasInitArgs && !hasJoinArgs && !hasJoinMarker:
+			roles[m.UID] = "init"
+		case !hasInitArgs && hasJoinArgs && hasJoinMarker:
+			roles[m.UID] = "join"
+		default:
+			t.Fatalf("machine %s has unexpected bootstrap config %s (init args=%t, join args=%t, join controlPlane=%t)", m.Name, key, hasInitArgs, hasJoinArgs, hasJoinMarker)
+		}
+	}
+	return roles
 }
 
 func TestTinkerbellKubernetes134UbuntuTo135UpgradeCPOnly(t *testing.T) {
