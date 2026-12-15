@@ -313,6 +313,12 @@ spec:
 
 Use Ubuntu or RHEL images for IPv6 clusters. Bottlerocket is unsupported. The IPv6 release supports network boot; IPv6 ISO boot is not qualified.
 
+### ipxeBinary (optional)
+
+Set `ipxeBinary: snponly-x86_64.efi` to network boot through the UEFI firmware driver on the NIC selected by the firmware. This requires a Tinkerbell image that includes `snponly-x86_64.efi`. Set the field on the management cluster's `TinkerbellDatacenterConfig`. Its Smee service provisions the management cluster and any workload clusters it manages.
+
+This selection applies to x86-64 UEFI PXE and HTTP Boot clients advertising DHCP architecture codes 7 and 16. Other architectures keep their existing binaries. Omit the field to use the stack default, or specify `ipxe.efi` to select the standard iPXE binary explicitly.
+
 ### osImageURL (required)
 Required field to set the operating system. In order to use Ubuntu or RHEL see [building baremetal node images]({{< relref "../../osmgmt/artifacts/#build-bare-metal-node-images" >}}). This field is also useful if you want to provide a customized operating system image or simply host the standard image locally. To upgrade a node or group of nodes to a new operating system version (ie. RHEL 8.7 to RHEL 8.8), modify this field to point to the new operating system image URL and run [upgrade cluster command]({{< relref "../../clustermgmt/cluster-upgrades/baremetal-upgrades/#upgrade-cluster-command" >}}).
 The `osImageURL` must contain the `Cluster.Spec.KubernetesVersion` or `Cluster.Spec.WorkerNodeGroupConfiguration[].KubernetesVersion` version (in case of modular upgrade). For example, if the Kubernetes version is 1.36, the `osImageURL` name should include 1.36, 1_36, 1-36 or 136.
