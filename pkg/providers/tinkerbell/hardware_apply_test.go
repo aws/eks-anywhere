@@ -180,3 +180,39 @@ func TestApplyHardwareSkipsApplyWhenOnlyManagementClusterHardware(t *testing.T) 
 		t.Fatalf("applyHardwareUpgrade: %v", err)
 	}
 }
+
+func TestApplyHardwareUpgradeManagementClusterAppliesClusterHardware(t *testing.T) {
+	clusterSpecManifest := "cluster_tinkerbell_stacked_etcd.yaml"
+	mockCtrl := gomock.NewController(t)
+	clusterSpec := givenClusterSpec(t, clusterSpecManifest)
+	datacenterConfig := givenDatacenterConfig(t, clusterSpecManifest)
+	machineConfigs := givenMachineConfigs(t, clusterSpecManifest)
+	docker := stackmocks.NewMockDocker(mockCtrl)
+	helm := stackmocks.NewMockHelm(mockCtrl)
+	kubectl := mocks.NewMockProviderKubectlClient(mockCtrl)
+	writer := filewritermocks.NewMockFileWriter(mockCtrl)
+	ctx := context.Background()
+	provider := newTinkerbellProvider(datacenterConfig, machineConfigs, clusterSpec.Cluster, writer, docker, helm, kubectl)
+	provider.catalogue = hardware.NewCatalogue(hardware.WithHardwareIDIndex())
+	hw := otherClusterHardware()
+	for i := range hw {
+		if err := provider.catalogue.InsertHardware(&hw[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cluster := &types.Cluster{Name: "management-cluster", KubeconfigFile: "kc.kubeconfig"}
+
+	var applied []byte
+	kubectl.EXPECT().ApplyKubeSpecFromBytesForce(ctx, cluster, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ *types.Cluster, data []byte) error {
+			applied = data
+			return nil
+		})
+
+	if err := provider.applyHardwareUpgrade(ctx, cluster); err != nil {
+		t.Fatalf("applyHardwareUpgrade: %v", err)
+	}
+	if !bytes.Contains(applied, []byte("other-cluster-hw")) {
+		t.Errorf("Hardware read from the cluster was not applied for a management cluster:\n%s", applied)
+	}
+}
