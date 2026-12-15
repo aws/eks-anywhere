@@ -170,6 +170,19 @@ func TestTinkerbellDatacenterConfigValidateSuccess(t *testing.T) {
 	g.Expect(tinkDC.Validate()).To(Succeed())
 }
 
+func TestTinkerbellDatacenterConfigIPXEBinary(t *testing.T) {
+	for _, binary := range []string{"ipxe.efi", "snponly-x86_64.efi"} {
+		t.Run(binary, func(t *testing.T) {
+			dc := createTinkerbellDatacenterConfig()
+			dc.Spec.IPXEBinary = binary
+			NewWithT(t).Expect(dc.Validate()).To(Succeed())
+		})
+	}
+	dc := createTinkerbellDatacenterConfig()
+	dc.Spec.IPXEBinary = "unknown.efi"
+	NewWithT(t).Expect(dc.Validate()).To(MatchError(ContainSubstring("unsupported spec.ipxeBinary")))
+}
+
 func TestTinkerbellDatacenterConfigIsoBootValidateSuccess(t *testing.T) {
 	tinkDC := createTinkerbellDatacenterConfig()
 	tinkDC.Spec.IsoBoot = true

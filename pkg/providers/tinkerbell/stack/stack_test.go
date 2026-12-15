@@ -324,6 +324,44 @@ func TestTinkerbellStackInstallWithDifferentOptions(t *testing.T) {
 	}
 }
 
+func TestTinkerbellIPXEBinary(t *testing.T) {
+	const mapping = "7=snponly-x86_64.efi,16=snponly-x86_64.efi"
+	ctrl := gomock.NewController(t)
+	docker := mocks.NewMockDocker(ctrl)
+	helmClient := mocks.NewMockHelm(ctrl)
+	folder, writer := test.NewWriter(t)
+	ctx := context.Background()
+	s := stack.NewInstaller(docker, writer, helmClient, "", constants.EksaSystemNamespace, "192.168.0.0/16", nil, nil)
+	valuesPath := filepath.Join(folder, "generated", overridesFileName)
+	helmClient.EXPECT().UpgradeInstallChartWithValuesFile(ctx, "stack", gomock.Any(), helmChartVersion, "", constants.EksaSystemNamespace, valuesPath, gomock.Any()).Times(4)
+	docker.EXPECT().Run(ctx, getTinkBundle().TinkerbellStack.Boots.URI, smee, gomock.Any(), gomock.Any()).Do(
+		func(_ context.Context, _, _ string, _ []string, flags ...string) {
+			assert.Contains(t, flags, "TINKERBELL_IPXE_OVERRIDE_ARCH_MAPPING="+mapping)
+		},
+	)
+	snponly := stack.WithIPXEBinary("snponly-x86_64.efi")
+	if err := s.Install(ctx, getTinkBundle(), testIP, "", "", stack.WithSmeeOnDocker(), snponly); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Install(ctx, getTinkBundle(), testIP, "", "", stack.WithSmeeOnKubernetes(), snponly); err != nil {
+		t.Fatal(err)
+	}
+	smeeValues := func() map[string]any {
+		values := unmarshalYamlToObject(t, valuesPath)
+		return values["deployment"].(map[string]any)["envs"].(map[string]any)["smee"].(map[string]any)
+	}
+	assert.Equal(t, mapping, smeeValues()["ipxeOverrideArchMapping"])
+
+	if err := s.Upgrade(ctx, getTinkBundle(), testIP, "", "", stack.WithIPXEBinary("")); err != nil {
+		t.Fatal(err)
+	}
+	assert.NotContains(t, smeeValues(), "ipxeOverrideArchMapping")
+	if err := s.Upgrade(ctx, getTinkBundle(), testIP, "", "", snponly); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, mapping, smeeValues()["ipxeOverrideArchMapping"])
+}
+
 func TestTinkerbellStackServiceEnabled(t *testing.T) {
 	for _, tt := range []struct {
 		name    string

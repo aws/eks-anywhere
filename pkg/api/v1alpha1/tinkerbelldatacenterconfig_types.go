@@ -14,6 +14,11 @@ type TinkerbellDatacenterConfigSpec struct {
 	// DHCPv6Config configures IPv6 netboot for SLAAC based clusters.
 	//+optional
 	DHCPv6Config *DHCPv6Config `json:"dhcpv6Config,omitempty"`
+	// IPXEBinary selects the network boot binary for x86-64 UEFI PXE and HTTP Boot clients.
+	// Omit it to use the Tinkerbell stack's default. Configure it on the management cluster.
+	// +kubebuilder:validation:Enum="";ipxe.efi;snponly-x86_64.efi
+	// +optional
+	IPXEBinary string `json:"ipxeBinary,omitempty"`
 	// OSImageURL can be used to override the default OS image path to pull from a local server.
 	// OSImageURL is a URL to the OS image used during provisioning. To perform modular upgrades
 	// the OSImageURL must be specified on the TinkerbellMachineConfig objects. You cannot specify

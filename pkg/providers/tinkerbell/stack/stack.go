@@ -75,6 +75,7 @@ type Installer struct {
 	namespace             string
 	loadBalancerInterface string
 	hookIsoURL            string
+	ipxeArchMapping       string
 	smeeOnDocker          bool
 	hostNetwork           bool
 	loadBalancer          bool
@@ -138,6 +139,16 @@ func WithDHCPRelayEnabled(enabled bool) InstallOption {
 func WithDHCPv6Config(config *v1alpha1.DHCPv6Config) InstallOption {
 	return func(s *Installer) {
 		s.dhcpv6Config = config
+	}
+}
+
+// WithIPXEBinary selects the boot binary for x86-64 UEFI PXE (7) and HTTP Boot (16).
+func WithIPXEBinary(binary string) InstallOption {
+	return func(s *Installer) {
+		s.ipxeArchMapping = ""
+		if binary != "" {
+			s.ipxeArchMapping = fmt.Sprintf("7=%s,16=%s", binary, binary)
+		}
 	}
 }
 
@@ -359,6 +370,10 @@ func (s *Installer) installSmeeOnDocker(ctx context.Context, bundle releasev1alp
 		"-e", "TINKERBELL_SYSLOG_ENABLED=true",
 		"-e", fmt.Sprintf("TINKERBELL_SYSLOG_BIND_ADDR=%s", listenerAddress),
 	)
+
+	if s.ipxeArchMapping != "" {
+		flags = append(flags, "-e", "TINKERBELL_IPXE_OVERRIDE_ARCH_MAPPING="+s.ipxeArchMapping)
+	}
 
 	// Mono-repo binary uses env vars only, no command line args
 	cmd := []string{}
@@ -771,6 +786,12 @@ func (s *Installer) createValuesOverride(bundle releasev1alpha1.TinkerbellBundle
 		},
 	}
 
+	envs := valuesMap["deployment"].(map[string]any)["envs"].(map[string]any)
+	smeeValues := envs["smee"].(map[string]any)
+	if s.ipxeArchMapping != "" {
+		smeeValues["ipxeOverrideArchMapping"] = s.ipxeArchMapping
+	}
+
 	if isIPv6(tinkerbellIP) {
 		derivedAddressPool := ""
 		if s.dhcpv6Config != nil {
@@ -781,12 +802,10 @@ func (s *Installer) createValuesOverride(bundle releasev1alpha1.TinkerbellBundle
 		valuesMap["publicIPv6"] = tinkerbellIP
 		valuesMap["artifactsFileServerV6"] = osieURL
 
-		envs := valuesMap["deployment"].(map[string]any)["envs"].(map[string]any)
 		globals := envs["globals"].(map[string]any)
 		globals["bindAddr"] = "::"
 		globals["publicIpv6"] = tinkerbellIP
 
-		smeeValues := envs["smee"].(map[string]any)
 		smeeValues["dhcpEnabled"] = false
 		smeeValues["dhcpv6Enabled"] = true
 		smeeValues["dhcpv6Mode"] = "derived"
