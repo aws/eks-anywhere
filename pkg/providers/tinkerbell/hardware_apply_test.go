@@ -161,11 +161,15 @@ func TestApplyHardwareSkipsApplyWhenOnlyManagementClusterHardware(t *testing.T) 
 	kubectl := mocks.NewMockProviderKubectlClient(mockCtrl)
 	writer := filewritermocks.NewMockFileWriter(mockCtrl)
 	ctx := context.Background()
+	clusterSpec.Cluster.SetManagedBy("management-cluster")
 	provider := newTinkerbellProvider(datacenterConfig, machineConfigs, clusterSpec.Cluster, writer, docker, helm, kubectl)
 	provider.catalogue = hardware.NewCatalogue(hardware.WithHardwareIDIndex())
 
-	if err := provider.insertManagementClusterHardware(otherClusterHardware()); err != nil {
-		t.Fatal(err)
+	hw := otherClusterHardware()
+	for i := range hw {
+		if err := provider.catalogue.InsertHardware(&hw[i]); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	cluster := &types.Cluster{Name: "management-cluster", KubeconfigFile: "kc.kubeconfig"}
