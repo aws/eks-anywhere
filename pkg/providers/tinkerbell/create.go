@@ -240,8 +240,10 @@ func (p *Provider) getHardwareFromManagementCluster(ctx context.Context, cluster
 	if err != nil {
 		return fmt.Errorf("retrieving unprovisioned hardware: %v", err)
 	}
-	if err := p.insertManagementClusterHardware(hardware); err != nil {
-		return err
+	for i := range hardware {
+		if err := p.catalogue.InsertHardware(&hardware[i]); err != nil {
+			return err
+		}
 	}
 
 	// Retrieve all provisioned hardware from the management cluster and populate diskExtractors's
