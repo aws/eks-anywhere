@@ -7,6 +7,7 @@ const (
 	UseControllerForCli             = "USE_CONTROLLER_FOR_CLI"
 	VSphereInPlaceEnvVar            = "VSPHERE_IN_PLACE_UPGRADE"
 	APIServerExtraArgsEnabledEnvVar = "API_SERVER_EXTRA_ARGS_ENABLED"
+	TinkerbellSNPOnlyEnabledEnvVar  = "TINKERBELL_SNPONLY_ENABLED"
 )
 
 func FeedGates(featureGates []string) {
@@ -57,3 +58,10 @@ func APIServerExtraArgsEnabled() Feature {
 	}
 }
 
+// TinkerbellSNPOnlyEnabled selects the firmware network driver for x86-64 UEFI boot.
+func TinkerbellSNPOnlyEnabled() Feature {
+	return Feature{
+		Name:     "Use snponly for x86-64 UEFI Tinkerbell clients",
+		IsActive: globalFeatures.isActiveForEnvVar(TinkerbellSNPOnlyEnabledEnvVar),
+	}
+}

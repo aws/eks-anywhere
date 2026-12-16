@@ -7026,15 +7026,6 @@ spec:
                   during one time boot process.
                   It can be used to override the default Hook OS ISO image to pull from a local server.
                 type: string
-              ipxeBinary:
-                description: |-
-                  IPXEBinary selects the network boot binary for x86-64 UEFI PXE and HTTP Boot clients.
-                  Omit it to use the Tinkerbell stack's default. Configure it on the management cluster.
-                enum:
-                - ""
-                - ipxe.efi
-                - snponly-x86_64.efi
-                type: string
               isoBoot:
                 description: IsoBoot can be used to indicate that the hardware should
                   boot using an ISO.

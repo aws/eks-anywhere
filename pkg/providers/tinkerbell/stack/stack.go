@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/eks-anywhere/pkg/api/v1alpha1"
 	"github.com/aws/eks-anywhere/pkg/config"
+	"github.com/aws/eks-anywhere/pkg/features"
 	"github.com/aws/eks-anywhere/pkg/filewriter"
 	"github.com/aws/eks-anywhere/pkg/helm"
 	"github.com/aws/eks-anywhere/pkg/logger"
@@ -29,6 +30,9 @@ const (
 	tinkerbellHTTPPort = 7171
 	metadataHTTPPort   = 7172
 	grpcPort           = "42113"
+
+	// DHCP architecture codes 7 and 16 select x86-64 UEFI PXE and HTTP Boot.
+	snpOnlyArchMapping = "7=snponly-x86_64.efi,16=snponly-x86_64.efi"
 
 	// localTinkWorkerImage is the path to the tink-worker image embedded in HookOS.
 	localTinkWorkerImage         = "127.0.0.1/embedded/tink-worker"
@@ -75,7 +79,6 @@ type Installer struct {
 	namespace             string
 	loadBalancerInterface string
 	hookIsoURL            string
-	ipxeArchMapping       string
 	smeeOnDocker          bool
 	hostNetwork           bool
 	loadBalancer          bool
@@ -139,16 +142,6 @@ func WithDHCPRelayEnabled(enabled bool) InstallOption {
 func WithDHCPv6Config(config *v1alpha1.DHCPv6Config) InstallOption {
 	return func(s *Installer) {
 		s.dhcpv6Config = config
-	}
-}
-
-// WithIPXEBinary selects the boot binary for x86-64 UEFI PXE (7) and HTTP Boot (16).
-func WithIPXEBinary(binary string) InstallOption {
-	return func(s *Installer) {
-		s.ipxeArchMapping = ""
-		if binary != "" {
-			s.ipxeArchMapping = fmt.Sprintf("7=%s,16=%s", binary, binary)
-		}
 	}
 }
 
@@ -371,8 +364,8 @@ func (s *Installer) installSmeeOnDocker(ctx context.Context, bundle releasev1alp
 		"-e", fmt.Sprintf("TINKERBELL_SYSLOG_BIND_ADDR=%s", listenerAddress),
 	)
 
-	if s.ipxeArchMapping != "" {
-		flags = append(flags, "-e", "TINKERBELL_IPXE_OVERRIDE_ARCH_MAPPING="+s.ipxeArchMapping)
+	if features.IsActive(features.TinkerbellSNPOnlyEnabled()) {
+		flags = append(flags, "-e", "TINKERBELL_IPXE_OVERRIDE_ARCH_MAPPING="+snpOnlyArchMapping)
 	}
 
 	// Mono-repo binary uses env vars only, no command line args
@@ -788,8 +781,8 @@ func (s *Installer) createValuesOverride(bundle releasev1alpha1.TinkerbellBundle
 
 	envs := valuesMap["deployment"].(map[string]any)["envs"].(map[string]any)
 	smeeValues := envs["smee"].(map[string]any)
-	if s.ipxeArchMapping != "" {
-		smeeValues["ipxeOverrideArchMapping"] = s.ipxeArchMapping
+	if features.IsActive(features.TinkerbellSNPOnlyEnabled()) {
+		smeeValues["ipxeOverrideArchMapping"] = snpOnlyArchMapping
 	}
 
 	if isIPv6(tinkerbellIP) {
