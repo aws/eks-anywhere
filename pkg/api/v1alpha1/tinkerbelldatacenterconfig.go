@@ -85,12 +85,6 @@ func validateDatacenterConfig(config *TinkerbellDatacenterConfig) error {
 		return fmt.Errorf("TinkerbellDatacenterConfig: invalid tinkerbell ip: %v", err)
 	}
 
-	switch config.Spec.IPXEBinary {
-	case "", "ipxe.efi", "snponly-x86_64.efi":
-	default:
-		return fmt.Errorf("unsupported spec.ipxeBinary %q: use ipxe.efi or snponly-x86_64.efi", config.Spec.IPXEBinary)
-	}
-
 	if err := validateDHCPv6Config(config.Spec.DHCPv6Config); err != nil {
 		return err
 	}

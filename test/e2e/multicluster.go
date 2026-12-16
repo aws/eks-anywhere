@@ -93,7 +93,7 @@ func runWorkloadClusterGitOpsAPIUpgradeFlowForBareMetal(test *framework.Multiclu
 	test.DeleteManagementCluster()
 }
 
-func runTinkerbellWorkloadClusterFlow(test *framework.MulticlusterE2ETest) {
+func runTinkerbellWorkloadClusterFlow(test *framework.MulticlusterE2ETest, checks ...func(*framework.WorkloadCluster)) {
 	test.ManagementCluster.GenerateClusterConfig()
 	test.CreateTinkerbellManagementCluster()
 	licenseToken2 := framework.GetLicenseToken2()
@@ -102,6 +102,9 @@ func runTinkerbellWorkloadClusterFlow(test *framework.MulticlusterE2ETest) {
 		w.GenerateSupportBundleOnCleanupIfTestFailed()
 		w.CreateCluster(framework.WithControlPlaneWaitTimeout("20m"))
 		w.StopIfFailed()
+		for _, check := range checks {
+			check(w)
+		}
 		w.DeleteCluster()
 		w.ValidateHardwareDecommissioned()
 	})

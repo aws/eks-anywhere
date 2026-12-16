@@ -565,7 +565,6 @@ func (p *Provider) PreCoreComponentsUpgrade(
 			len(clusterSpec.Cluster.Spec.WorkerNodeGroupConfigurations) != 0 && // load balancer is handled by kube-vip in control plane nodes
 				!p.datacenterConfig.Spec.SkipLoadBalancerDeployment), // configure load balancer based on datacenterConfig.Spec.SkipLoadBalancerDeployment
 		stack.WithHookIsoOverride(p.datacenterConfig.Spec.HookIsoURL),
-		stack.WithIPXEBinary(p.datacenterConfig.Spec.IPXEBinary),
 	)
 	if err != nil {
 		return fmt.Errorf("upgrading stack: %v", err)

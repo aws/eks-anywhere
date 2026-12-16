@@ -20,6 +20,7 @@ import (
 	"github.com/aws/eks-anywhere/internal/test"
 	"github.com/aws/eks-anywhere/pkg/api/v1alpha1"
 	"github.com/aws/eks-anywhere/pkg/constants"
+	"github.com/aws/eks-anywhere/pkg/features"
 	filewritermocks "github.com/aws/eks-anywhere/pkg/filewriter/mocks"
 	"github.com/aws/eks-anywhere/pkg/helm"
 	"github.com/aws/eks-anywhere/pkg/providers/tinkerbell/stack"
@@ -126,6 +127,9 @@ func processUpdate(t *testing.T, goldenFilePath, generatedFilePath string) {
 // To automatically update the generated files, run the following
 // go test -timeout 30s -run ^TestTinkerbellStackInstallWithDifferentOptions$ github.com/aws/eks-anywhere/pkg/providers/tinkerbell/stack -update -count=1 -v.
 func TestTinkerbellStackInstallWithDifferentOptions(t *testing.T) {
+	t.Setenv(features.TinkerbellSNPOnlyEnabledEnvVar, "")
+	features.ClearCache()
+	t.Cleanup(features.ClearCache)
 	stackTests := []struct {
 		name              string
 		hookImageOverride string
@@ -324,7 +328,11 @@ func TestTinkerbellStackInstallWithDifferentOptions(t *testing.T) {
 	}
 }
 
-func TestTinkerbellIPXEBinary(t *testing.T) {
+func TestTinkerbellSNPOnlyEnabled(t *testing.T) {
+	t.Setenv(features.TinkerbellSNPOnlyEnabledEnvVar, "true")
+	features.ClearCache()
+	t.Cleanup(features.ClearCache)
+
 	const mapping = "7=snponly-x86_64.efi,16=snponly-x86_64.efi"
 	ctrl := gomock.NewController(t)
 	docker := mocks.NewMockDocker(ctrl)
@@ -339,11 +347,10 @@ func TestTinkerbellIPXEBinary(t *testing.T) {
 			assert.Contains(t, flags, "TINKERBELL_IPXE_OVERRIDE_ARCH_MAPPING="+mapping)
 		},
 	)
-	snponly := stack.WithIPXEBinary("snponly-x86_64.efi")
-	if err := s.Install(ctx, getTinkBundle(), testIP, "", "", stack.WithSmeeOnDocker(), snponly); err != nil {
+	if err := s.Install(ctx, getTinkBundle(), testIP, "", "", stack.WithSmeeOnDocker()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Install(ctx, getTinkBundle(), testIP, "", "", stack.WithSmeeOnKubernetes(), snponly); err != nil {
+	if err := s.Install(ctx, getTinkBundle(), testIP, "", "", stack.WithSmeeOnKubernetes()); err != nil {
 		t.Fatal(err)
 	}
 	smeeValues := func() map[string]any {
@@ -352,14 +359,18 @@ func TestTinkerbellIPXEBinary(t *testing.T) {
 	}
 	assert.Equal(t, mapping, smeeValues()["ipxeOverrideArchMapping"])
 
-	if err := s.Upgrade(ctx, getTinkBundle(), testIP, "", "", stack.WithIPXEBinary("")); err != nil {
-		t.Fatal(err)
-	}
-	assert.NotContains(t, smeeValues(), "ipxeOverrideArchMapping")
-	if err := s.Upgrade(ctx, getTinkBundle(), testIP, "", "", snponly); err != nil {
+	if err := s.Upgrade(ctx, getTinkBundle(), testIP, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	assert.Equal(t, mapping, smeeValues()["ipxeOverrideArchMapping"])
+
+	// A management cluster upgrade in a new CLI process uses the current environment.
+	t.Setenv(features.TinkerbellSNPOnlyEnabledEnvVar, "")
+	features.ClearCache()
+	if err := s.Upgrade(ctx, getTinkBundle(), testIP, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	assert.NotContains(t, smeeValues(), "ipxeOverrideArchMapping")
 }
 
 func TestTinkerbellStackServiceEnabled(t *testing.T) {
