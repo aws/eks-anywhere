@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/eks-anywhere/pkg/api/v1alpha1"
 	"github.com/aws/eks-anywhere/pkg/config"
+	"github.com/aws/eks-anywhere/pkg/features"
 	"github.com/aws/eks-anywhere/pkg/filewriter"
 	"github.com/aws/eks-anywhere/pkg/helm"
 	"github.com/aws/eks-anywhere/pkg/logger"
@@ -29,6 +30,9 @@ const (
 	tinkerbellHTTPPort = 7171
 	metadataHTTPPort   = 7172
 	grpcPort           = "42113"
+
+	// DHCP architecture codes 7 and 16 select x86-64 UEFI PXE and HTTP Boot.
+	snpOnlyArchMapping = "7=snponly-x86_64.efi,16=snponly-x86_64.efi"
 
 	// localTinkWorkerImage is the path to the tink-worker image embedded in HookOS.
 	localTinkWorkerImage         = "127.0.0.1/embedded/tink-worker"
@@ -359,6 +363,10 @@ func (s *Installer) installSmeeOnDocker(ctx context.Context, bundle releasev1alp
 		"-e", "TINKERBELL_SYSLOG_ENABLED=true",
 		"-e", fmt.Sprintf("TINKERBELL_SYSLOG_BIND_ADDR=%s", listenerAddress),
 	)
+
+	if features.IsActive(features.TinkerbellSNPOnlyEnabled()) {
+		flags = append(flags, "-e", "TINKERBELL_IPXE_OVERRIDE_ARCH_MAPPING="+snpOnlyArchMapping)
+	}
 
 	// Mono-repo binary uses env vars only, no command line args
 	cmd := []string{}
@@ -771,6 +779,12 @@ func (s *Installer) createValuesOverride(bundle releasev1alpha1.TinkerbellBundle
 		},
 	}
 
+	envs := valuesMap["deployment"].(map[string]any)["envs"].(map[string]any)
+	smeeValues := envs["smee"].(map[string]any)
+	if features.IsActive(features.TinkerbellSNPOnlyEnabled()) {
+		smeeValues["ipxeOverrideArchMapping"] = snpOnlyArchMapping
+	}
+
 	if isIPv6(tinkerbellIP) {
 		derivedAddressPool := ""
 		if s.dhcpv6Config != nil {
@@ -781,12 +795,10 @@ func (s *Installer) createValuesOverride(bundle releasev1alpha1.TinkerbellBundle
 		valuesMap["publicIPv6"] = tinkerbellIP
 		valuesMap["artifactsFileServerV6"] = osieURL
 
-		envs := valuesMap["deployment"].(map[string]any)["envs"].(map[string]any)
 		globals := envs["globals"].(map[string]any)
 		globals["bindAddr"] = "::"
 		globals["publicIpv6"] = tinkerbellIP
 
-		smeeValues := envs["smee"].(map[string]any)
 		smeeValues["dhcpEnabled"] = false
 		smeeValues["dhcpv6Enabled"] = true
 		smeeValues["dhcpv6Mode"] = "derived"

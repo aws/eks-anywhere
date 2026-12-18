@@ -5,6 +5,9 @@
 package e2e
 
 import (
+	"bytes"
+	"encoding/json"
+	"path"
 	"strings"
 	"testing"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/aws/eks-anywhere/pkg/api/v1alpha1"
 	anywherev1 "github.com/aws/eks-anywhere/pkg/api/v1alpha1"
 	"github.com/aws/eks-anywhere/pkg/constants"
+	"github.com/aws/eks-anywhere/pkg/features"
 	"github.com/aws/eks-anywhere/pkg/networkutils"
 	"github.com/aws/eks-anywhere/pkg/providers"
 	"github.com/aws/eks-anywhere/test/framework"
@@ -1459,6 +1463,7 @@ func TestTinkerbellKubernetes137UbuntuWorkloadClusterGitFluxWithAPI(t *testing.T
 }
 
 func TestTinkerbellKubernetes137UbuntuSingleNodeWorkloadCluster(t *testing.T) {
+	t.Setenv(features.TinkerbellSNPOnlyEnabledEnvVar, "true")
 	provider := framework.NewTinkerbell(t, framework.WithUbuntu137Tinkerbell())
 	test := framework.NewMulticlusterE2ETest(
 		t,
@@ -1483,7 +1488,49 @@ func TestTinkerbellKubernetes137UbuntuSingleNodeWorkloadCluster(t *testing.T) {
 			),
 		),
 	)
-	runTinkerbellWorkloadClusterFlow(test)
+	runTinkerbellWorkloadClusterFlow(test, func(w *framework.WorkloadCluster) {
+		validateSNPOnlyBoot(t, test.ManagementCluster, w.ClusterName)
+	})
+}
+
+func validateSNPOnlyBoot(t *testing.T, management *framework.ClusterE2ETest, workload string) {
+	t.Helper()
+	ctx := t.Context()
+	machines, err := management.KubectlClient.GetCAPIMachines(ctx, management.Cluster(), workload)
+	if err != nil || len(machines) != 1 {
+		t.Fatalf("Expected one Machine in workload cluster %s, got %d (error: %v)", workload, len(machines), err)
+	}
+	// CAPT gives the provisioning Workflow the name of its TinkerbellMachine.
+	workflow := machines[0].Spec.InfrastructureRef.Name
+	kubeconfig := management.KubeconfigFilePath()
+	result, err := management.KubectlClient.ExecuteCommand(ctx, "get", "workflows.v1alpha1.tinkerbell.org", workflow,
+		"-n", constants.EksaSystemNamespace, "--kubeconfig", kubeconfig,
+		"-o", `jsonpath={.status.state}{" "}{.spec.hardwareMap.device_1}`)
+	if err != nil {
+		t.Fatalf("Getting provisioning workflow %s: %v", workflow, err)
+	}
+	fields := strings.Fields(result.String())
+	if len(fields) != 2 || fields[0] != "SUCCESS" {
+		t.Fatalf("Expected workflow %s to succeed and identify its worker, got %q", workflow, result.String())
+	}
+
+	logs, err := management.KubectlClient.ExecuteCommand(ctx, "logs", "deployment/tinkerbell", "-c", "tinkerbell",
+		"-n", constants.EksaSystemNamespace, "--kubeconfig", kubeconfig)
+	if err != nil {
+		t.Fatalf("Getting Smee logs: %v", err)
+	}
+	for line := range bytes.SplitSeq(logs.Bytes(), []byte("\n")) {
+		var reply struct {
+			Message      string `json:"msg"`
+			MAC          string `json:"mac"`
+			BootFileName string `json:"bootFileName"`
+		}
+		if json.Unmarshal(line, &reply) == nil && reply.Message == "sent DHCP response" &&
+			strings.EqualFold(reply.MAC, fields[1]) && path.Base(reply.BootFileName) == "snponly-x86_64.efi" {
+			return
+		}
+	}
+	t.Errorf("No DHCP reply offered snponly-x86_64.efi to the worker for workflow %s", workflow)
 }
 
 func TestTinkerbellKubernetes137UbuntuSingleNodeWorkloadClusterWithAPI(t *testing.T) {
