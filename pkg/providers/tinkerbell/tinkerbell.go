@@ -357,3 +357,14 @@ func validateRefrencedMachineConfigsAvailability(machineConfigs map[string]*v1al
 
 	return nil
 }
+
+// marshalHardwareToApply marshals the catalogue Hardware to apply to the cluster.
+func (p *Provider) marshalHardwareToApply() ([]byte, error) {
+	if !p.clusterConfig.IsManaged() {
+		return hardware.MarshalCatalogue(p.catalogue)
+	}
+	// Skip Hardware read from the cluster; its resourceVersion may be stale.
+	return hardware.MarshalCatalogueWithHardwareFilter(p.catalogue, func(hw *tinkv1alpha1.Hardware) bool {
+		return hw.ResourceVersion == ""
+	})
+}

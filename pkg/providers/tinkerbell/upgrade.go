@@ -225,9 +225,12 @@ func (p *Provider) applyHardwareUpgrade(ctx context.Context, cluster *types.Clus
 	if len(allHardware) == 0 {
 		return nil
 	}
-	hardwareSpec, err := hardware.MarshalCatalogue(p.catalogue)
+	hardwareSpec, err := p.marshalHardwareToApply()
 	if err != nil {
 		return fmt.Errorf("failed marshalling resources for hardware spec: %v", err)
+	}
+	if len(hardwareSpec) == 0 {
+		return nil
 	}
 	err = p.providerKubectlClient.ApplyKubeSpecFromBytesForce(ctx, cluster, hardwareSpec)
 	if err != nil {
