@@ -20,6 +20,7 @@ import (
 	"github.com/aws/eks-anywhere/internal/test"
 	"github.com/aws/eks-anywhere/pkg/api/v1alpha1"
 	"github.com/aws/eks-anywhere/pkg/constants"
+	"github.com/aws/eks-anywhere/pkg/features"
 	filewritermocks "github.com/aws/eks-anywhere/pkg/filewriter/mocks"
 	"github.com/aws/eks-anywhere/pkg/helm"
 	"github.com/aws/eks-anywhere/pkg/providers/tinkerbell/stack"
@@ -126,6 +127,9 @@ func processUpdate(t *testing.T, goldenFilePath, generatedFilePath string) {
 // To automatically update the generated files, run the following
 // go test -timeout 30s -run ^TestTinkerbellStackInstallWithDifferentOptions$ github.com/aws/eks-anywhere/pkg/providers/tinkerbell/stack -update -count=1 -v.
 func TestTinkerbellStackInstallWithDifferentOptions(t *testing.T) {
+	t.Setenv(features.TinkerbellSNPOnlyEnabledEnvVar, "")
+	features.ClearCache()
+	t.Cleanup(features.ClearCache)
 	stackTests := []struct {
 		name              string
 		hookImageOverride string
@@ -322,6 +326,51 @@ func TestTinkerbellStackInstallWithDifferentOptions(t *testing.T) {
 			assertHTTPPort(t, generatedOverridesPath, wantPort)
 		})
 	}
+}
+
+func TestTinkerbellSNPOnlyEnabled(t *testing.T) {
+	t.Setenv(features.TinkerbellSNPOnlyEnabledEnvVar, "true")
+	features.ClearCache()
+	t.Cleanup(features.ClearCache)
+
+	const mapping = "7=snponly-x86_64.efi,16=snponly-x86_64.efi"
+	ctrl := gomock.NewController(t)
+	docker := mocks.NewMockDocker(ctrl)
+	helmClient := mocks.NewMockHelm(ctrl)
+	folder, writer := test.NewWriter(t)
+	ctx := context.Background()
+	s := stack.NewInstaller(docker, writer, helmClient, "", constants.EksaSystemNamespace, "192.168.0.0/16", nil, nil)
+	valuesPath := filepath.Join(folder, "generated", overridesFileName)
+	helmClient.EXPECT().UpgradeInstallChartWithValuesFile(ctx, "stack", gomock.Any(), helmChartVersion, "", constants.EksaSystemNamespace, valuesPath, gomock.Any()).Times(4)
+	docker.EXPECT().Run(ctx, getTinkBundle().TinkerbellStack.Boots.URI, smee, gomock.Any(), gomock.Any()).Do(
+		func(_ context.Context, _, _ string, _ []string, flags ...string) {
+			assert.Contains(t, flags, "TINKERBELL_IPXE_OVERRIDE_ARCH_MAPPING="+mapping)
+		},
+	)
+	if err := s.Install(ctx, getTinkBundle(), testIP, "", "", stack.WithSmeeOnDocker()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Install(ctx, getTinkBundle(), testIP, "", "", stack.WithSmeeOnKubernetes()); err != nil {
+		t.Fatal(err)
+	}
+	smeeValues := func() map[string]any {
+		values := unmarshalYamlToObject(t, valuesPath)
+		return values["deployment"].(map[string]any)["envs"].(map[string]any)["smee"].(map[string]any)
+	}
+	assert.Equal(t, mapping, smeeValues()["ipxeOverrideArchMapping"])
+
+	if err := s.Upgrade(ctx, getTinkBundle(), testIP, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, mapping, smeeValues()["ipxeOverrideArchMapping"])
+
+	// A management cluster upgrade in a new CLI process uses the current environment.
+	t.Setenv(features.TinkerbellSNPOnlyEnabledEnvVar, "")
+	features.ClearCache()
+	if err := s.Upgrade(ctx, getTinkBundle(), testIP, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	assert.NotContains(t, smeeValues(), "ipxeOverrideArchMapping")
 }
 
 func TestTinkerbellStackServiceEnabled(t *testing.T) {

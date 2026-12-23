@@ -86,3 +86,28 @@ func TestAPIServerExtraArgsEnabledFeatureFlag(t *testing.T) {
 	g.Expect(IsActive(APIServerExtraArgsEnabled())).To(BeTrue())
 }
 
+func TestTinkerbellSNPOnlyEnabled(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		enabled bool
+	}{
+		{name: "unset"},
+		{name: "enabled", value: "true", enabled: true},
+		{name: "disabled", value: "false"},
+		{name: "uppercase", value: "TRUE"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			setupContext(t)
+			t.Setenv(TinkerbellSNPOnlyEnabledEnvVar, tt.value)
+			if tt.value == "" {
+				g.Expect(os.Unsetenv(TinkerbellSNPOnlyEnabledEnvVar)).To(Succeed())
+			}
+
+			g.Expect(IsActive(TinkerbellSNPOnlyEnabled())).To(Equal(tt.enabled))
+		})
+	}
+}
