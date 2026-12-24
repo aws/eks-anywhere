@@ -355,17 +355,7 @@ func (r *ControlPlaneUpgradeReconciler) updateKubeadmConfig(ctx context.Context,
 }
 
 func (r *ControlPlaneUpgradeReconciler) isJoiningControlPlane(ctx context.Context, machine *clusterv1beta2.Machine, kc *bootstrapv1beta2.KubeadmConfig, desiredInit *bootstrapv1beta2.InitConfiguration) (bool, error) {
-	// Older join configs can lack controlPlane. Conversion can populate timeouts
-	// in either section, so use the kubelet arguments set by EKS-A's templates.
-	init := kc.Spec.InitConfiguration
-	join := kc.Spec.JoinConfiguration
-	hasInit := len(init.NodeRegistration.KubeletExtraArgs) > 0
-	hasJoin := join.ControlPlane != nil || len(join.NodeRegistration.KubeletExtraArgs) > 0
-	if !hasInit && !hasJoin {
-		init.Timeouts.ControlPlaneComponentHealthCheckSeconds = nil
-		join.Timeouts.ControlPlaneComponentHealthCheckSeconds = nil
-		hasInit, hasJoin = init.IsDefined(), join.IsDefined()
-	}
+	hasInit, hasJoin := kubeadmBootstrapSections(&kc.Spec)
 	if hasInit != hasJoin {
 		return hasJoin, nil
 	}
@@ -383,6 +373,25 @@ func (r *ControlPlaneUpgradeReconciler) isJoiningControlPlane(ctx context.Contex
 		}
 		return false, fmt.Errorf("cannot determine bootstrap role of Machine %s: bootstrap data secret is not set", machine.Name)
 	}
+	return r.bootstrapSecretHasJoinConfig(ctx, machine, secretName)
+}
+
+func kubeadmBootstrapSections(spec *bootstrapv1beta2.KubeadmConfigSpec) (hasInit, hasJoin bool) {
+	// Older join configs can lack controlPlane. Conversion can populate timeouts
+	// in either section, so use the kubelet arguments set by EKS-A's templates.
+	init := spec.InitConfiguration
+	join := spec.JoinConfiguration
+	hasInit = len(init.NodeRegistration.KubeletExtraArgs) > 0
+	hasJoin = join.ControlPlane != nil || len(join.NodeRegistration.KubeletExtraArgs) > 0
+	if !hasInit && !hasJoin {
+		init.Timeouts.ControlPlaneComponentHealthCheckSeconds = nil
+		join.Timeouts.ControlPlaneComponentHealthCheckSeconds = nil
+		hasInit, hasJoin = init.IsDefined(), join.IsDefined()
+	}
+	return hasInit, hasJoin
+}
+
+func (r *ControlPlaneUpgradeReconciler) bootstrapSecretHasJoinConfig(ctx context.Context, machine *clusterv1beta2.Machine, secretName string) (bool, error) {
 	secret := &corev1.Secret{}
 	key := client.ObjectKey{Namespace: machine.Namespace, Name: secretName}
 	if err := r.client.Get(ctx, key, secret); err != nil {
