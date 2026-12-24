@@ -1,3 +1,4 @@
+TestTinkerbellKubernetes134UbuntuTo135InPlaceUpgrade_3CP_1Worker: 4
 TestTinkerbellKubernetes135AWSIamAuth: 2
 TestTinkerbellKubernetes133UbuntuWorkerNodeUpgrade: 3
 TestTinkerbellKubernetes132UbuntuWorkerNodeScaleUpWithAPI: 3
