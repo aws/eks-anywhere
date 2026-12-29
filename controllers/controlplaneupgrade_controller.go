@@ -21,11 +21,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/pkg/errors"
+	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -324,11 +324,16 @@ func (r *ControlPlaneUpgradeReconciler) updateKubeadmConfig(ctx context.Context,
 		return fmt.Errorf("initializing patch helper for KubeadmConfig %s: %v", kc.Name, err)
 	}
 	kcSpec := kcpSpec.KubeadmConfigSpec.DeepCopy()
-	if reflect.ValueOf(kc.Spec.InitConfiguration).IsZero() {
-		kcSpec.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
+	isJoin, err := r.isJoiningControlPlane(ctx, machine, kc, &kcSpec.InitConfiguration)
+	if err != nil {
+		return err
 	}
-
-	if reflect.ValueOf(kc.Spec.JoinConfiguration).IsZero() {
+	if isJoin {
+		kcSpec.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
+		if kcSpec.JoinConfiguration.ControlPlane == nil {
+			kcSpec.JoinConfiguration.ControlPlane = &bootstrapv1beta2.JoinControlPlane{}
+		}
+	} else {
 		kcSpec.JoinConfiguration = bootstrapv1beta2.JoinConfiguration{}
 	}
 
@@ -347,6 +352,76 @@ func (r *ControlPlaneUpgradeReconciler) updateKubeadmConfig(ctx context.Context,
 	}
 
 	return nil
+}
+
+func (r *ControlPlaneUpgradeReconciler) isJoiningControlPlane(ctx context.Context, machine *clusterv1beta2.Machine, kc *bootstrapv1beta2.KubeadmConfig, desiredInit *bootstrapv1beta2.InitConfiguration) (bool, error) {
+	hasInit, hasJoin := kubeadmBootstrapSections(&kc.Spec)
+	if hasInit != hasJoin {
+		return hasJoin, nil
+	}
+
+	// A previous in-place upgrade could copy both sections or clear both. The
+	// bootstrap data actually supplied to the Machine still records its role.
+	secretName := kc.Status.DataSecretName
+	if ref := machine.Spec.Bootstrap.DataSecretName; ref != nil && *ref != "" {
+		secretName = *ref
+	}
+	if secretName == "" {
+		// An empty init configuration already has KCP's canonical init shape.
+		if !hasInit && !hasJoin && !desiredInit.IsDefined() {
+			return false, nil
+		}
+		return false, fmt.Errorf("cannot determine bootstrap role of Machine %s: bootstrap data secret is not set", machine.Name)
+	}
+	return r.bootstrapSecretHasJoinConfig(ctx, machine, secretName)
+}
+
+func kubeadmBootstrapSections(spec *bootstrapv1beta2.KubeadmConfigSpec) (hasInit, hasJoin bool) {
+	// Older join configs can lack controlPlane. Conversion can populate timeouts
+	// in either section, so use the kubelet arguments set by EKS-A's templates.
+	init := spec.InitConfiguration
+	join := spec.JoinConfiguration
+	hasInit = len(init.NodeRegistration.KubeletExtraArgs) > 0
+	hasJoin = join.ControlPlane != nil || len(join.NodeRegistration.KubeletExtraArgs) > 0
+	if !hasInit && !hasJoin {
+		init.Timeouts.ControlPlaneComponentHealthCheckSeconds = nil
+		join.Timeouts.ControlPlaneComponentHealthCheckSeconds = nil
+		hasInit, hasJoin = init.IsDefined(), join.IsDefined()
+	}
+	return hasInit, hasJoin
+}
+
+func (r *ControlPlaneUpgradeReconciler) bootstrapSecretHasJoinConfig(ctx context.Context, machine *clusterv1beta2.Machine, secretName string) (bool, error) {
+	secret := &corev1.Secret{}
+	key := client.ObjectKey{Namespace: machine.Namespace, Name: secretName}
+	if err := r.client.Get(ctx, key, secret); err != nil {
+		return false, fmt.Errorf("retrieving bootstrap data secret %s for Machine %s: %w", key, machine.Name, err)
+	}
+	if format := bootstrapv1beta2.Format(secret.Data["format"]); format != "" && format != bootstrapv1beta2.CloudConfig {
+		return false, fmt.Errorf("cannot determine bootstrap role of Machine %s from secret %s: expected cloud-config bootstrap data", machine.Name, key)
+	}
+	var cloudInit struct {
+		WriteFiles []struct {
+			Path string `yaml:"path"`
+		} `yaml:"write_files"`
+	}
+	// Only decode cloud-init file paths. Parser errors can contain secret data.
+	if err := yaml.Unmarshal(secret.Data["value"], &cloudInit); err != nil {
+		return false, fmt.Errorf("cannot read cloud-init file paths in bootstrap data secret %s for Machine %s", key, machine.Name)
+	}
+	var wroteInit, wroteJoin bool
+	for _, file := range cloudInit.WriteFiles {
+		switch file.Path {
+		case "/run/kubeadm/kubeadm.yaml":
+			wroteInit = true
+		case "/run/kubeadm/kubeadm-join-config.yaml":
+			wroteJoin = true
+		}
+	}
+	if wroteInit == wroteJoin {
+		return false, fmt.Errorf("bootstrap data secret %s does not identify a single kubeadm role for Machine %s: expected an init or join kubeadm file in write_files", key, machine.Name)
+	}
+	return wroteJoin, nil
 }
 
 // applyCAPIDefaultFeatureGates applies the same default FeatureGates that CAPI's KCP controller
