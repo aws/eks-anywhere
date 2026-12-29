@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -394,59 +393,112 @@ func TestCPUpgradeReconcileUpdateCapiMachineVersion(t *testing.T) {
 	g.Expect(machine.Spec.Version).To(BeEquivalentTo(k8s128))
 }
 
-func TestCPUpgradeReconcileUpdateKubeadmConfigSuccess(t *testing.T) {
-	g := NewWithT(t)
-	ctx := context.Background()
-	ctrl := gomock.NewController(t)
-	clientRegistry := mocks.NewMockRemoteClientRegistry(ctrl)
-
-	testObjs := getObjectsForCPUpgradeTest()
-	kubeVipCm := generateKubeVipConfigMap()
-	for i := range testObjs.nodeUpgrades {
-		testObjs.nodeUpgrades[i].Name = fmt.Sprintf("%s-node-upgrader", testObjs.machines[i].Name)
-		testObjs.nodeUpgrades[i].Status = anywherev1.NodeUpgradeStatus{
-			Completed: true,
-		}
+func TestCPUpgradeReconcileUpdateKubeadmConfigRole(t *testing.T) {
+	registration := bootstrapv1beta2.NodeRegistrationOptions{
+		KubeletExtraArgs: []bootstrapv1beta2.Arg{{Name: "provider-id", Value: ptr.To("old-id")}},
 	}
-	objs := []runtime.Object{
-		testObjs.cluster, testObjs.cpUpgrade, testObjs.machines[0], testObjs.machines[1], testObjs.nodes[0], testObjs.nodes[1],
-		testObjs.nodeUpgrades[0], testObjs.nodeUpgrades[1], testObjs.kubeadmConfigs[0], testObjs.kubeadmConfigs[1], testObjs.infraMachines[0], testObjs.infraMachines[1], kubeVipCm,
-	}
-	testObjs.nodeUpgrades[0].Status.Completed = true
-	client := fake.NewClientBuilder().WithRuntimeObjects(objs...).WithObjects(tinkerbellMachineCRD()).
-		WithStatusSubresource(testObjs.cpUpgrade).
-		Build()
-	kcp := testObjs.cpUpgrade.Spec.ControlPlane
-	clientRegistry.EXPECT().GetClient(ctx, types.NamespacedName{Name: kcp.Name, Namespace: kcp.Namespace}).Return(client, nil)
+	oldInit := bootstrapv1beta2.InitConfiguration{NodeRegistration: registration}
+	markedJoin := bootstrapv1beta2.JoinConfiguration{ControlPlane: &bootstrapv1beta2.JoinControlPlane{}}
+	legacyJoin := bootstrapv1beta2.JoinConfiguration{NodeRegistration: registration}
+	convertedJoin := bootstrapv1beta2.JoinConfiguration{Timeouts: bootstrapv1beta2.Timeouts{ControlPlaneComponentHealthCheckSeconds: ptr.To(int32(240))}}
+	endpoint := &bootstrapv1beta2.JoinControlPlane{LocalAPIEndpoint: bootstrapv1beta2.APIEndpoint{BindPort: 7443}}
+	const initData = "#cloud-config\nwrite_files:\n- path: /run/kubeadm/kubeadm.yaml\n  content: /run/kubeadm/kubeadm-join-config.yaml\n"
+	const joinData = "#cloud-config\nwrite_files:\n- path: /run/kubeadm/kubeadm-join-config.yaml\n"
 
-	r := controllers.NewControlPlaneUpgradeReconciler(client, clientRegistry)
+	for _, tc := range []struct {
+		name          string
+		oldInit       bootstrapv1beta2.InitConfiguration
+		oldJoin       bootstrapv1beta2.JoinConfiguration
+		targetCP      *bootstrapv1beta2.JoinControlPlane
+		bootstrapData string
+		dataFormat    string
+		emptyTarget   bool
+		wantJoin      bool
+		wantError     string
+	}{
+		{name: "init with conversion timeout in join", oldInit: oldInit, oldJoin: convertedJoin},
+		{name: "join with only a marker", oldJoin: markedJoin, wantJoin: true},
+		{name: "legacy join with conversion timeout in init", oldInit: bootstrapv1beta2.InitConfiguration{Timeouts: convertedJoin.Timeouts}, oldJoin: legacyJoin, wantJoin: true},
+		{name: "join with configured target endpoint", oldJoin: markedJoin, targetCP: endpoint, wantJoin: true},
+		{name: "init with both sections populated", oldInit: oldInit, oldJoin: legacyJoin, bootstrapData: initData, dataFormat: "cloud-config"},
+		{name: "join with both sections populated", oldInit: oldInit, oldJoin: legacyJoin, bootstrapData: joinData, wantJoin: true},
+		{name: "init with both sections empty", bootstrapData: initData},
+		{name: "join with both sections empty", bootstrapData: joinData, wantJoin: true},
+		{name: "init with node name and no secret ref, then empty target", oldInit: bootstrapv1beta2.InitConfiguration{NodeRegistration: bootstrapv1beta2.NodeRegistrationOptions{Name: "init-node"}}, emptyTarget: true},
+		{name: "no historical role evidence", oldInit: oldInit, oldJoin: legacyJoin, bootstrapData: "write_files: []", wantError: "does not identify a single kubeadm role"},
+		{name: "unrecognized data format", oldInit: oldInit, oldJoin: legacyJoin, bootstrapData: initData, dataFormat: "ignition", wantError: "expected cloud-config bootstrap data"},
+		{name: "ambiguous config without a bootstrap secret reference", oldInit: oldInit, oldJoin: legacyJoin, wantError: "bootstrap data secret is not set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewWithT(t)
+			ctx := context.Background()
+			objs := getObjectsForCPUpgradeTest()
+			cp := objs.cpUpgrade
+			cp.Spec.MachinesRequireUpgrade = cp.Spec.MachinesRequireUpgrade[:1]
+			kc, machine, nodeUpgrade := objs.kubeadmConfigs[0], objs.machines[0], objs.nodeUpgrades[0]
+			kc.Spec.InitConfiguration, kc.Spec.JoinConfiguration = tc.oldInit, tc.oldJoin
+			if tc.bootstrapData != "" {
+				machine.Spec.Bootstrap.DataSecretName = ptr.To(kc.Name)
+			}
+			nodeUpgrade.Name = machine.Name + "-node-upgrader"
+			nodeUpgrade.Status.Completed = true
+			target := generateKcpSpec()
+			if tc.emptyTarget {
+				target.KubeadmConfigSpec.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
+				target.KubeadmConfigSpec.JoinConfiguration = bootstrapv1beta2.JoinConfiguration{}
+			} else {
+				target.KubeadmConfigSpec.InitConfiguration.NodeRegistration.Name = "target-init"
+				target.KubeadmConfigSpec.JoinConfiguration.NodeRegistration.Name = "target-join"
+			}
+			target.KubeadmConfigSpec.JoinConfiguration.ControlPlane = tc.targetCP
+			data, err := json.Marshal(target)
+			g.Expect(err).NotTo(HaveOccurred())
+			cp.Spec.ControlPlaneSpecData = base64.StdEncoding.EncodeToString(data)
+			c := fake.NewClientBuilder().WithObjects(objs.cluster, cp, machine, objs.nodes[0], nodeUpgrade, kc,
+				objs.infraMachines[0], tinkerbellMachineCRD(), generateKubeVipConfigMap()).WithStatusSubresource(cp).Build()
+			registry := mocks.NewMockRemoteClientRegistry(gomock.NewController(t))
+			kcp := cp.Spec.ControlPlane
+			registry.EXPECT().GetClient(ctx, types.NamespacedName{Name: kcp.Name, Namespace: kcp.Namespace}).Return(c, nil).AnyTimes()
+			r := controllers.NewControlPlaneUpgradeReconciler(c, registry)
 
-	req := cpUpgradeRequest(testObjs.cpUpgrade)
-	_, err := r.Reconcile(ctx, req)
-	g.Expect(err).ToNot(HaveOccurred())
-
-	kcpDecoded, err := base64.StdEncoding.DecodeString(testObjs.cpUpgrade.Spec.ControlPlaneSpecData)
-	g.Expect(err).ToNot(HaveOccurred())
-
-	kcpSpec := &controlplanev1beta2.KubeadmControlPlaneSpec{}
-	err = json.Unmarshal(kcpDecoded, kcpSpec)
-	g.Expect(err).ToNot(HaveOccurred())
-
-	for i := range testObjs.kubeadmConfigs {
-		kc := testObjs.kubeadmConfigs[i]
-		kcNew := &bootstrapv1beta2.KubeadmConfig{}
-		err = client.Get(ctx, types.NamespacedName{Name: kc.Name, Namespace: kc.Namespace}, kcNew)
-		g.Expect(err).ToNot(HaveOccurred())
-
-		kcsCopy := kcpSpec.KubeadmConfigSpec.DeepCopy()
-		if reflect.ValueOf(kcNew.Spec.InitConfiguration).IsZero() {
-			kcsCopy.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
-		}
-		if reflect.ValueOf(kcNew.Spec.JoinConfiguration).IsZero() {
-			kcsCopy.JoinConfiguration = bootstrapv1beta2.JoinConfiguration{}
-		}
-
-		g.Expect(kcNew.Spec).To(BeEquivalentTo(*kcsCopy))
+			req := cpUpgradeRequest(cp)
+			key := types.NamespacedName{Name: kc.Name, Namespace: kc.Namespace}
+			if tc.bootstrapData != "" {
+				_, err := r.Reconcile(ctx, req)
+				g.Expect(err).To(MatchError(ContainSubstring("retrieving bootstrap data secret")))
+				got := &bootstrapv1beta2.KubeadmConfig{}
+				g.Expect(c.Get(ctx, key, got)).To(Succeed())
+				g.Expect(got.Spec).To(Equal(kc.Spec))
+				g.Expect(c.Create(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: kc.Name, Namespace: kc.Namespace},
+					Data:       map[string][]byte{"value": []byte(tc.bootstrapData), "format": []byte(tc.dataFormat)},
+				})).To(Succeed())
+			}
+			if tc.wantError != "" {
+				_, err := r.Reconcile(ctx, req)
+				g.Expect(err).To(MatchError(ContainSubstring(tc.wantError)))
+				got := &bootstrapv1beta2.KubeadmConfig{}
+				g.Expect(c.Get(ctx, key, got)).To(Succeed())
+				g.Expect(got.Spec).To(Equal(kc.Spec))
+				return
+			}
+			want := target.KubeadmConfigSpec.DeepCopy()
+			if tc.wantJoin {
+				want.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
+				if tc.targetCP == nil {
+					want.JoinConfiguration.ControlPlane = &bootstrapv1beta2.JoinControlPlane{}
+				}
+			} else {
+				want.JoinConfiguration = bootstrapv1beta2.JoinConfiguration{}
+			}
+			for range 2 {
+				_, err := r.Reconcile(ctx, req)
+				g.Expect(err).NotTo(HaveOccurred())
+				got := &bootstrapv1beta2.KubeadmConfig{}
+				g.Expect(c.Get(ctx, key, got)).To(Succeed())
+				g.Expect(got.Spec).To(Equal(*want))
+			}
+		})
 	}
 }
 
@@ -842,6 +894,8 @@ func getObjectsForCPUpgradeTest() cpUpgradeObjects {
 	node2.ObjectMeta.Name = "node02"
 	kubeadmConfig1 := generateKubeadmConfig()
 	kubeadmConfig2 := generateKubeadmConfig()
+	kubeadmConfig1.Spec.InitConfiguration.NodeRegistration.KubeletExtraArgs = []bootstrapv1beta2.Arg{{Name: "provider-id", Value: ptr.To("old-id")}}
+	kubeadmConfig2.Spec.JoinConfiguration.ControlPlane = &bootstrapv1beta2.JoinControlPlane{}
 	machine1 := generateMachine(cluster, node1, kubeadmConfig1)
 	machine2 := generateMachine(cluster, node2, kubeadmConfig2)
 	machine2.ObjectMeta.Name = "machine02"
@@ -906,8 +960,9 @@ func generateCPUpgrade(machine []*clusterv1beta2.Machine) *anywherev1.ControlPla
 func generateKcpSpec() *controlplanev1beta2.KubeadmControlPlaneSpec {
 	kcs := generateKubeadmConfig().Spec
 	kcs.ClusterConfiguration.Etcd.Local.ImageTag = etcd129
-	kcs.InitConfiguration = bootstrapv1beta2.InitConfiguration{}
-	kcs.JoinConfiguration = bootstrapv1beta2.JoinConfiguration{}
+	registration := bootstrapv1beta2.NodeRegistrationOptions{KubeletExtraArgs: []bootstrapv1beta2.Arg{{Name: "provider-id", Value: ptr.To("new-id")}}}
+	kcs.InitConfiguration.NodeRegistration = registration
+	kcs.JoinConfiguration.NodeRegistration = registration
 	return &controlplanev1beta2.KubeadmControlPlaneSpec{
 		KubeadmConfigSpec: kcs,
 		Version:           k8s129,
